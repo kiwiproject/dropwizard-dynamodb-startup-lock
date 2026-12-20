@@ -1,10 +1,7 @@
 package org.kiwiproject.dynamodb.startuplock;
 
-import java.net.ServerSocket;
-import java.net.URI;
-import java.time.Duration;
-import java.util.Map;
-import java.util.UUID;
+import static java.util.Objects.nonNull;
+
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -20,6 +17,12 @@ import software.amazon.awssdk.services.dynamodb.model.KeyType;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 import software.amazon.dynamodb.services.local.main.ServerRunner;
 import software.amazon.dynamodb.services.local.server.DynamoDBProxyServer;
+
+import java.net.ServerSocket;
+import java.net.URI;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
 
 /**
  * One embedded, in-memory DynamoDB Local (no Docker required) shared by all tests in the JVM. It is stopped by a
@@ -101,6 +104,6 @@ final class DynamoDbLocalSupport {
     }
 
     static boolean serverIsRunning() {
-        return SERVER != null;
+        return nonNull(SERVER);
     }
 }

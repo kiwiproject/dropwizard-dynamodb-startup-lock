@@ -6,14 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.util.Duration;
-import java.net.InetAddress;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+
+import java.net.InetAddress;
 
 class StartupLockConfigurationTest {
 
     @Test
-    void ofTable_usesDefaults() throws Exception {
+    void ofTable_usesDefaults() {
         assumeThisHostHasARealAddress();
         var config = StartupLockConfiguration.ofTable("locks");
 
@@ -49,7 +50,7 @@ class StartupLockConfigurationTest {
     }
 
     @Test
-    void hostAddressOf_rejectsLoopbackAndWildcardAddresses() throws Exception {
+    void hostAddressOf_rejectsLoopbackAndWildcardAddresses() {
         assertThatIllegalStateException().isThrownBy(
                         () -> StartupLockConfiguration.hostAddressOf(InetAddress.getByAddress(new byte[]{127, 0, 1, 1})))
                 .withMessageContaining("lockKey");

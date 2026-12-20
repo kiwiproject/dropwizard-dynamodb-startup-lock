@@ -18,10 +18,6 @@ import io.dropwizard.lifecycle.Managed;
 import io.dropwizard.testing.ConfigOverride;
 import io.dropwizard.testing.DropwizardTestSupport;
 import io.dropwizard.testing.ResourceHelpers;
-import java.time.Duration;
-import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,6 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Timeout(90)
 class StartupLockBundleTest {
@@ -61,7 +62,7 @@ class StartupLockBundleTest {
         public void initialize(Bootstrap<TestConfig> bootstrap) {
             // Dropwizard reconfigures logging after parsing the config, which detaches appenders added earlier,
             // so attach ours from a bundle that runs just before the one under test
-            bootstrap.addBundle(new ConfiguredBundle<TestConfig>() {
+            bootstrap.addBundle(new ConfiguredBundle<>() {
                 @Override
                 public void run(TestConfig configuration, Environment environment) {
                     ((Logger) LoggerFactory.getLogger(StartupLockBundle.class)).addAppender(LOGS.get());

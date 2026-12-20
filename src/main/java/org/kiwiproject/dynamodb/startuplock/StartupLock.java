@@ -1,5 +1,6 @@
 package org.kiwiproject.dynamodb.startuplock;
 
+import static java.util.Objects.nonNull;
 import static java.util.Objects.requireNonNull;
 
 import com.amazonaws.services.dynamodbv2.AcquireLockOptions;
@@ -8,15 +9,15 @@ import com.amazonaws.services.dynamodbv2.AmazonDynamoDBLockClientOptions;
 import com.amazonaws.services.dynamodbv2.GetLockOptions;
 import com.amazonaws.services.dynamodbv2.LockItem;
 import com.amazonaws.services.dynamodbv2.model.LockCurrentlyUnavailableException;
+import lombok.extern.slf4j.Slf4j;
+import software.amazon.awssdk.core.exception.AbortedException;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import software.amazon.awssdk.core.exception.AbortedException;
-import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 /**
  * A lock held while a service starts, backed by a row in a DynamoDB table (via the AWS Labs lock client).
@@ -28,9 +29,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * The table must already exist, with a String partition key named {@code key} and no sort key. This class never
  * closes the {@link DynamoDbClient} it is given.
  */
+@Slf4j
 public final class StartupLock {
-
-    private static final Logger LOG = LoggerFactory.getLogger(StartupLock.class);
 
     private final AmazonDynamoDBLockClient lockClient;
     private final LockItem lockItem;
@@ -45,7 +45,7 @@ public final class StartupLock {
      * Try to acquire the lock for {@code lockKey}, polling until {@code maxWait} has elapsed since this method was
      * called. While the lock is held it checks once per polling interval (1 second), so it does not flood DynamoDB.
      * <p>
-     * If another owner holds the lock and keeps heartbeating, this returns {@link AcquireResult.TimedOut} after
+     * If another owner holds the lock and keeps sending heartbeats, this returns {@link AcquireResult.TimedOut} after
      * {@code maxWait}. If the holder died, its lease (30 seconds) must expire first, so a {@code maxWait} shorter than
      * that cannot take over a lock from a dead holder. If the lock service fails, this returns
      * {@link AcquireResult.Failed} as soon as the failing call returns; it does not keep retrying until
@@ -133,14 +133,14 @@ public final class StartupLock {
             // includes LockNotGrantedException (other than "currently unavailable") and AWS SDK exceptions
             return new AcquireResult.Failed(e);
         } finally {
-            if (!acquired && lockClient != null) {
+            if (!acquired && nonNull(lockClient)) {
                 closeQuietly(lockClient);
             }
         }
     }
 
     private static boolean isInterruption(Throwable e) {
-        for (var t = e; t != null; t = t.getCause()) {
+        for (var t = e; nonNull(t); t = t.getCause()) {
             if (t instanceof InterruptedException || t instanceof AbortedException) {
                 return true;
             }

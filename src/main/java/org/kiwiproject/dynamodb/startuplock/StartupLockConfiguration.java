@@ -1,9 +1,13 @@
 package org.kiwiproject.dynamodb.startuplock;
 
+import static java.util.Objects.isNull;
+import static java.util.Objects.nonNull;
+
 import io.dropwizard.util.Duration;
+import org.jspecify.annotations.Nullable;
+
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import org.jspecify.annotations.Nullable;
 
 /**
  * Configuration for {@link StartupLockBundle}, deserializable from a service's YAML, for example:
@@ -42,17 +46,17 @@ public record StartupLockConfiguration(@Nullable String tableName,
 
     private static final String LOCK_KEY_PREFIX = "kiwi-startup-lock-";
 
-    /** The default for {@code maxWait}: after a multi-service deploy, the last service on a host waits for the others. */
+    /** The default for {@code maxWait}: after a multiservice deployment, the last service on a host waits for the others. */
     public static final Duration DEFAULT_MAX_WAIT = Duration.minutes(5);
 
     public StartupLockConfiguration {
-        if (enabled == null) {
+        if (isNull(enabled)) {
             enabled = true;
         }
-        if (lockKey != null && lockKey.isBlank()) {
+        if (nonNull(lockKey) && lockKey.isBlank()) {
             throw new IllegalArgumentException("lockKey must not be blank when specified");
         }
-        if (maxWait == null) {
+        if (isNull(maxWait)) {
             maxWait = DEFAULT_MAX_WAIT;
         }
     }
@@ -81,11 +85,11 @@ public record StartupLockConfiguration(@Nullable String tableName,
     }
 
     boolean hasTableName() {
-        return tableName != null && !tableName.isBlank();
+        return nonNull(tableName) && !tableName.isBlank();
     }
 
     private static void requireNotBlank(String value, String name) {
-        if (value == null || value.isBlank()) {
+        if (isNull(value) || value.isBlank()) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
     }
@@ -99,7 +103,7 @@ public record StartupLockConfiguration(@Nullable String tableName,
      * @throws IllegalArgumentException if host is blank
      */
     public static String lockKeyForHost(String host) {
-        if (host == null || host.isBlank()) {
+        if (isNull(host) || host.isBlank()) {
             throw new IllegalArgumentException("host must not be blank");
         }
         return LOCK_KEY_PREFIX + host;
@@ -113,7 +117,7 @@ public record StartupLockConfiguration(@Nullable String tableName,
      *                               loopback or wildcard address
      */
     public String resolveLockKey() {
-        return lockKey != null ? lockKey : lockKeyForHost(localHostAddress());
+        return nonNull(lockKey) ? lockKey : lockKeyForHost(localHostAddress());
     }
 
     /**

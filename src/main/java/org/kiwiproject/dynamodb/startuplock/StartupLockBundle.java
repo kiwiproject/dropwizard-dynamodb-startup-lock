@@ -1,5 +1,7 @@
 package org.kiwiproject.dynamodb.startuplock;
 
+import static java.util.Objects.isNull;
+import static java.util.Objects.nonNull;
 import static java.util.Objects.requireNonNull;
 
 import com.amazonaws.services.dynamodbv2.model.LockTableDoesNotExistException;
@@ -7,15 +9,15 @@ import io.dropwizard.core.Configuration;
 import io.dropwizard.core.ConfiguredBundle;
 import io.dropwizard.core.setup.Environment;
 import io.dropwizard.lifecycle.Managed;
-import java.time.Duration;
-import java.util.function.Function;
-import java.util.function.Supplier;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
+
+import java.time.Duration;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Takes a per-host {@link StartupLock} when the bundle runs, and releases it once the Jetty server has started (so
@@ -44,9 +46,8 @@ import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
  *
  * @param <C> the application's configuration type
  */
+@Slf4j
 public class StartupLockBundle<C extends Configuration> implements ConfiguredBundle<C> {
-
-    private static final Logger LOG = LoggerFactory.getLogger(StartupLockBundle.class);
 
     private final Function<C, StartupLockConfiguration> configurationProvider;
     private final Function<C, String> ownerNameProvider;
@@ -108,7 +109,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
         }
 
         var ownerName = ownerNameProvider.apply(configuration);
-        if (ownerName == null || ownerName.isBlank()) {
+        if (isNull(ownerName) || ownerName.isBlank()) {
             // Like a missing table name, a blank owner name is a mistake in the application's code or configuration
             throw new IllegalStateException("The startup lock owner name must not be blank. Provide the service"
                     + " name, version, and process id (the port is not known yet when ports are assigned dynamically).");
@@ -133,7 +134,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
                     lockKey, ownerName, e);
             return;
         }
-        if (dynamoDb == null) {
+        if (isNull(dynamoDb)) {
             throw new IllegalStateException("The DynamoDbClient factory returned null");
         }
 
@@ -155,7 +156,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
             LOG.warn("Could not acquire startup lock {} for {}; continuing startup without it", lockKey, ownerName, e);
         }
 
-        // Only reached when no lock is held, so nothing needs the client any more
+        // Only reached when no lock is held, so nothing needs the client anymore
         closeQuietly(dynamoDb);
     }
 
@@ -211,7 +212,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
      * Unreachable endpoints, timeouts, and throttling are not included.
      */
     static boolean isLikelyMisconfiguration(Throwable failure) {
-        for (var t = failure; t != null; t = t.getCause()) {
+        for (var t = failure; nonNull(t); t = t.getCause()) {
             if (t instanceof ResourceNotFoundException || t instanceof LockTableDoesNotExistException) {
                 return true;
             }
@@ -223,7 +224,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     }
 
     private static boolean isConfigurationError(AwsServiceException e) {
-        var errorCode = e.awsErrorDetails() == null ? null : e.awsErrorDetails().errorCode();
+        var errorCode = isNull(e.awsErrorDetails()) ? null : e.awsErrorDetails().errorCode();
         return e.statusCode() == 403
                 || "AccessDeniedException".equals(errorCode)
                 || "UnrecognizedClientException".equals(errorCode)
@@ -231,7 +232,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     }
 
     private static void closeQuietly(DynamoDbClient dynamoDb) {
-        if (dynamoDb != null) {
+        if (nonNull(dynamoDb)) {
             try {
                 dynamoDb.close();
             } catch (RuntimeException e) {

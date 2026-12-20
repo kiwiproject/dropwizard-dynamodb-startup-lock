@@ -1,5 +1,6 @@
 package org.kiwiproject.dynamodb.startuplock;
 
+import static java.util.Objects.nonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -9,6 +10,15 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
@@ -18,14 +28,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
-import org.slf4j.LoggerFactory;
-import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 @Timeout(60)
 class StartupLockTest {
@@ -197,7 +199,7 @@ class StartupLockTest {
             var waiter = executor.submit(() ->
                     StartupLock.acquire(dynamoDb, table, key, "waiter", Duration.ofSeconds(30), FAST));
 
-            // still held, and heartbeating well past its 2s lease, so the waiter must still be waiting
+            // still held, and still sending heartbeats well past its 2s lease, so the waiter must still be waiting
             assertThatThrownBy(() -> waiter.get(3, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
 
             holder.release();
@@ -241,7 +243,7 @@ class StartupLockTest {
                     dynamoDb, table, otherHostKey, "service-two-2.0-pid2", Duration.ofMillis(500), FAST));
         } finally {
             serviceOne.release();
-            if (otherHost != null) {
+            if (nonNull(otherHost)) {
                 otherHost.release();
             }
         }

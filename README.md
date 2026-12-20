@@ -21,7 +21,7 @@ on the same host at the same time do not choose the same ports.
 
 ## How it works
 
-- By default the lock key is `kiwi-startup-lock-<ip address>` (from `InetAddress.getLocalHost()`, as in the ZooKeeper
+- By default, the lock key is `kiwi-startup-lock-<ip address>` (from `InetAddress.getLocalHost()`, as in the ZooKeeper
   lock this replaces), so all services on a host compete for the same lock. If the address is a loopback or wildcard
   address (some hosts map their own name to `127.0.0.1` or `127.0.1.1`), it is not unique per host, so no key is made:
   an error is logged, and the service starts without the lock until you set `lockKey`. You can set
@@ -104,7 +104,7 @@ credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle 
 
 ### Waiting and `maxWait`
 
-After a multi-service deploy, the last service on a host waits for all the others, so the default `maxWait` is
+After a multiservice deployment, the last service on a host waits for all the others, so the default `maxWait` is
 5 minutes. `maxWait` is the **total** time to wait, measured from the start of acquiring. While the lock is held by
 another owner, this library checks once per second, so waiting services do not flood the table. (The underlying AWS
 Labs lock client would add the holder's lease on top of its own wait, would keep retrying network failures for the
@@ -124,7 +124,7 @@ that died is only taken over after its lease expires (about 30s), so keep `maxWa
 | Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates, so startup stops (shutdown was requested) |
 
 A missing table, denied access, or a wrong key schema still fails open, because making service startup depend on infrastructure that may
-lag behind or be disrupted would turn an advisory lock into a deploy dependency for every service at once. It is logged
+lag behind or be disrupted would turn an advisory lock into a deployment dependency for every service at once. It is logged
 at ERROR so it is easy to alert on, since until it is fixed the lock is silently off.
 
 Service failures are not retried until `maxWait`; they are reported as soon as the failing call returns. With the default
