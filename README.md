@@ -70,6 +70,15 @@ public void initialize(Bootstrap<MyConfiguration> bootstrap) {
 }
 ```
 
+Services that do not need the lock, such as those with static ports, turn it off in their configuration. The bundle
+is added in `initialize()`, before the configuration is available, so this is the way to opt out. No table is needed,
+no client is built, and DynamoDB is never contacted:
+
+```yaml
+startupLock:
+  enabled: false
+```
+
 The bundle builds its own `DynamoDbClient` (default region and credentials) and closes it after releasing the lock.
 To customize the client, pass a factory as a third argument; the bundle still closes what the factory returns.
 

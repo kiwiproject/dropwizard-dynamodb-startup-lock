@@ -124,6 +124,15 @@ class StartupLockBundleTest {
         }
     }
 
+    public static class NoClientApp extends TestApp {
+        @Override
+        DynamoDbClientFactory clientFactory() {
+            return new DynamoDbClientFactory(() -> {
+                throw new AssertionError("No DynamoDbClient should be built when the lock is disabled");
+            });
+        }
+    }
+
     @BeforeAll
     static void setUpAll() {
         observer = DynamoDbLocalSupport.newClient();
@@ -242,13 +251,28 @@ class StartupLockBundleTest {
     }
 
     @Test
+    void whenDisabled_startsWithoutBuildingAClientOrTouchingDynamoDb() throws Exception {
+        // No table is configured either: it is not needed when disabled
+        var app = new DropwizardTestSupport<>(NoClientApp.class, CONFIG,
+                ConfigOverride.config("startupLock.enabled", "false"));
+        try {
+            app.before();
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(LOCK_HELD_DURING_START).isFalse();
+            assertThat(warned()).isFalse();
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
     void interruptWhileWaitingIsNotSwallowed() throws Exception {
         var holder = ((AcquireResult.Acquired) StartupLock.acquire(
                 observer, table, LOCK_KEY, "other-service", Duration.ofSeconds(5), FAST)).lock();
         var bundle = new StartupLockBundle<TestConfig>(
                 c -> c.startupLock, c -> "owner", DynamoDbLocalSupport::newClient);
         var config = new TestConfig();
-        config.startupLock = new StartupLockConfiguration(table, LOCK_KEY, io.dropwizard.util.Duration.minutes(5));
+        config.startupLock = new StartupLockConfiguration(table, LOCK_KEY, io.dropwizard.util.Duration.minutes(5), null);
 
         var thrown = new AtomicReference<Throwable>();
         var interruptedFlag = new AtomicBoolean();

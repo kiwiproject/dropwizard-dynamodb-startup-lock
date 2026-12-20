@@ -16,12 +16,13 @@ class StartupLockConfigurationTest {
         assertThat(config.tableName()).isEqualTo("locks");
         assertThat(config.lockKey()).isNull();
         assertThat(config.maxWait()).isEqualTo(Duration.minutes(5));
+        assertThat(config.enabled()).isTrue();
         assertThat(config.resolveLockKey()).startsWith("startup-").hasSizeGreaterThan("startup-".length());
     }
 
     @Test
     void resolveLockKey_usesConfiguredKeyVerbatim() {
-        var config = new StartupLockConfiguration("locks", "functional-test-1", Duration.seconds(10));
+        var config = new StartupLockConfiguration("locks", "functional-test-1", Duration.seconds(10), null);
 
         assertThat(config.resolveLockKey()).isEqualTo("functional-test-1");
     }
@@ -49,7 +50,31 @@ class StartupLockConfigurationTest {
     void rejectsBlankValues() {
         assertThatIllegalArgumentException().isThrownBy(() -> StartupLockConfiguration.ofTable(" "));
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> new StartupLockConfiguration("locks", " ", null));
+                .isThrownBy(() -> new StartupLockConfiguration("locks", " ", null, null));
+    }
+
+    @Test
+    void disabled_needsNoTable() {
+        var config = StartupLockConfiguration.disabled();
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.tableName()).isNull();
+    }
+
+    @Test
+    void enabledByDefault_requiresATable() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new StartupLockConfiguration(null, null, null, null));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new StartupLockConfiguration(null, null, null, true));
+    }
+
+    @Test
+    void deserializesDisabledFromYamlWithoutATable() throws Exception {
+        var config = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory())
+                .readValue("enabled: false", StartupLockConfiguration.class);
+
+        assertThat(config.enabled()).isFalse();
     }
 
     @Test
@@ -63,7 +88,7 @@ class StartupLockConfigurationTest {
         var config = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory())
                 .readValue(yaml, StartupLockConfiguration.class);
 
-        assertThat(config).isEqualTo(new StartupLockConfiguration("locks", "my-key", Duration.seconds(90)));
+        assertThat(config).isEqualTo(new StartupLockConfiguration("locks", "my-key", Duration.seconds(90), true));
     }
 
     @Test

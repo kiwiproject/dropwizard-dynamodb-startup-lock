@@ -30,7 +30,10 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
  * port-collision races; it does not guarantee they cannot happen. Only thread interruption stops startup.
  * <p>
- * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock.
+ * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock. The bundle must be
+ * added in {@code initialize()}, before the configuration is available, so a service that does not need the lock
+ * (for example one with static ports) turns it off with {@code enabled: false} in its
+ * {@link StartupLockConfiguration}; then no client is built and DynamoDB is never contacted.
  *
  * @param <C> the application's configuration type
  */
@@ -83,6 +86,11 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     @Override
     public void run(C configuration, Environment environment) throws Exception {
         var lockConfig = configurationProvider.apply(configuration);
+        if (!lockConfig.enabled()) {
+            LOG.info("Startup lock is disabled; starting without it");
+            return;
+        }
+
         var ownerName = ownerNameProvider.apply(configuration);
 
         DynamoDbClient dynamoDb = null;

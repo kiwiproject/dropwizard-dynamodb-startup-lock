@@ -13,22 +13,37 @@ import org.jspecify.annotations.Nullable;
  *   maxWait: 5 minutes
  * </pre>
  * <p>
+ * Services that do not need the lock, such as those with static ports, can turn it off, in which case no table is
+ * needed and DynamoDB is never contacted:
+ * <pre>
+ * startupLock:
+ *   enabled: false
+ * </pre>
+ * <p>
  * The lock is per host: by default its key is {@code startup-<hostname>}, so every service on a host competes for the
  * same lock. Setting {@code lockKey} overrides that, for example to isolate functional tests in a shared table. The
  * key is then used verbatim, so keep it per host (and not per service) if it is meant to prevent port collisions.
  *
- * @param tableName the existing DynamoDB table (String partition key named "key", no sort key); required
+ * @param tableName the existing DynamoDB table (String partition key named "key", no sort key); required unless
+ *                  {@code enabled} is false
  * @param lockKey   overrides the whole lock key; optional, defaults to {@code startup-<hostname>}
  * @param maxWait   the longest to wait for the lock before starting without it; optional, defaults to 5 minutes
+ * @param enabled   false to not take the lock at all; optional, defaults to true
  */
-public record StartupLockConfiguration(String tableName, @Nullable String lockKey, Duration maxWait) {
+public record StartupLockConfiguration(@Nullable String tableName,
+                                       @Nullable String lockKey,
+                                       Duration maxWait,
+                                       Boolean enabled) {
 
     /** The default for {@code maxWait}: after a multi-service deploy, the last service on a host waits for the others. */
     public static final Duration DEFAULT_MAX_WAIT = Duration.minutes(5);
 
     public StartupLockConfiguration {
-        if (tableName == null || tableName.isBlank()) {
-            throw new IllegalArgumentException("tableName must not be blank");
+        if (enabled == null) {
+            enabled = true;
+        }
+        if (enabled && (tableName == null || tableName.isBlank())) {
+            throw new IllegalArgumentException("tableName must not be blank when the startup lock is enabled");
         }
         if (lockKey != null && lockKey.isBlank()) {
             throw new IllegalArgumentException("lockKey must not be blank when specified");
@@ -42,7 +57,12 @@ public record StartupLockConfiguration(String tableName, @Nullable String lockKe
 
     /** Use the default lock key and maximum wait. */
     public static StartupLockConfiguration ofTable(String tableName) {
-        return new StartupLockConfiguration(tableName, null, null);
+        return new StartupLockConfiguration(tableName, null, null, null);
+    }
+
+    /** Do not take the startup lock. No table is needed and DynamoDB is never contacted. */
+    public static StartupLockConfiguration disabled() {
+        return new StartupLockConfiguration(null, null, null, false);
     }
 
     /**
