@@ -20,8 +20,8 @@ import org.jspecify.annotations.Nullable;
  *   enabled: false
  * </pre>
  * <p>
- * The lock is per host: by default its key is {@code kiwi-startup-lock-<ip address>}, so every service on a host competes for the
- * same lock. The IP address is the one from {@code InetAddress.getLocalHost()}, as in the ZooKeeper startup lock this
+ * The lock is per host: by default its key is {@code kiwi-startup-lock-<ip address>}, so every service on a host
+ * competes for the same lock. The IP address is the one from {@code InetAddress.getLocalHost()}, as in the ZooKeeper startup lock this
  * replaces. Setting {@code lockKey} overrides that, for example to isolate functional tests in a shared table. The
  * key is then used verbatim, so keep it per host (and not per service) if it is meant to prevent port collisions.
  *
@@ -35,6 +35,8 @@ public record StartupLockConfiguration(@Nullable String tableName,
                                        @Nullable String lockKey,
                                        Duration maxWait,
                                        Boolean enabled) {
+
+    private static final String LOCK_KEY_PREFIX = "kiwi-startup-lock-";
 
     /** The default for {@code maxWait}: after a multi-service deploy, the last service on a host waits for the others. */
     public static final Duration DEFAULT_MAX_WAIT = Duration.minutes(5);
@@ -54,8 +56,6 @@ public record StartupLockConfiguration(@Nullable String tableName,
         }
     }
 
-    private static final String LOCK_KEY_PREFIX = "kiwi-startup-lock-";
-
     /** Use the default lock key and maximum wait. */
     public static StartupLockConfiguration ofTable(String tableName) {
         return new StartupLockConfiguration(tableName, null, null, null);
@@ -67,9 +67,9 @@ public record StartupLockConfiguration(@Nullable String tableName,
     }
 
     /**
-     * The per-host lock key for the given host, {@code kiwi-startup-lock-<host>}, where the host is an IP address by default.
-     * This is also the default key, so use it when setting {@code lockKey} (for example in functional tests) to
-     * follow the same convention.
+     * The per-host lock key for the given host, {@code kiwi-startup-lock-<host>}, where the host is an IP address by
+     * default. This is also the default key, so use it when setting {@code lockKey} (for example in functional tests)
+     * to follow the same convention.
      *
      * @param host the host identifier, normally its IP address
      * @throws IllegalArgumentException if host is blank
@@ -82,7 +82,8 @@ public record StartupLockConfiguration(@Nullable String tableName,
     }
 
     /**
-     * The key to lock: the configured {@code lockKey} if there is one, otherwise {@code kiwi-startup-lock-<ip address>}.
+     * The key to lock: the configured {@code lockKey} if there is one, otherwise
+     * {@code kiwi-startup-lock-<ip address>}.
      *
      * @throws IllegalStateException if no key is configured and this machine's IP address cannot be determined
      */

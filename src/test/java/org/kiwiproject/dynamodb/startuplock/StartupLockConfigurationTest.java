@@ -78,6 +78,16 @@ class StartupLockConfigurationTest {
     }
 
     @Test
+    void yamlWithoutATableWhenEnabled_isReportedAsAJsonMappingError() {
+        var mapper = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> mapper.readValue("maxWait: 10 seconds", StartupLockConfiguration.class))
+                .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class)
+                .hasMessageContaining("tableName must not be blank");
+    }
+
+    @Test
     void deserializesFromYaml() throws Exception {
         var yaml = """
                 tableName: locks

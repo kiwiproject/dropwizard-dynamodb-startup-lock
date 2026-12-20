@@ -47,10 +47,13 @@ on the same host at the same time do not choose the same ports.
 In your configuration class:
 
 ```java
-@Valid
 @NotNull
 private StartupLockConfiguration startupLock;   // plus getter/setter
 ```
+
+`@NotNull` matters: the bundle needs the configuration, and a missing one would otherwise fail startup with a
+`NullPointerException` instead of a clear configuration error. `StartupLockConfiguration` validates itself when it is
+created, so a missing `tableName` (when enabled) or a blank `lockKey` is also reported as a configuration error.
 
 ```yaml
 startupLock:
@@ -80,8 +83,9 @@ startupLock:
   enabled: false
 ```
 
-The bundle builds its own `DynamoDbClient` (default region and credentials) and closes it after releasing the lock.
-To customize the client, pass a factory as a third argument; the bundle still closes what the factory returns.
+The bundle builds its own `DynamoDbClient` (default region and credentials, 2s per attempt and 5s per call
+timeouts) and closes it after releasing the lock. To customize the client (for example to set an endpoint, region, or
+credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle still closes what the supplier returns.
 
 ### Waiting and `maxWait`
 
@@ -97,21 +101,51 @@ so keep `maxWait` comfortably longer than that.
 |---|---|
 | Lock still held by another owner after `maxWait` | Warning naming the holder; starts without the lock |
 | DynamoDB unreachable, table missing, access denied | Warning with the cause; starts without the lock |
-| Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates (shutdown was requested) |
+| This machine's IP address cannot be determined (and no `lockKey` is set) | Warning; starts without the lock |
+| Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates, so startup stops (shutdown was requested) |
 
-Failures are not retried for `maxWait`; they are reported straight away. The default client allows 2 seconds per
-attempt and 5 seconds in total per call, so an unreachable DynamoDB delays startup by a few seconds. These values are
-unmeasured, so adjust them if you supply your own client (keep the total at or below the 5s heartbeat period).
+Service failures are not retried until `maxWait`; they are reported as soon as the failing call returns. With the default
+client a refused connection or a missing table fails in well under a second, and a connection that hangs (measured with
+a non-routable address) fails after about 5 seconds, the per-call timeout. These were measured on one machine only, so
+check them in your network, and keep the total per-call timeout at or below the 5s heartbeat period if you supply
+your own client.
+
+If the application, or another bundle, throws before the server has started, Dropwizard never stops the lock's
+managed objects, so the lock is not released explicitly. The process exits, the heartbeat stops with it, and the lease
+expires on its own, so other services on the host may wait up to about 30 seconds.
+
+### Using `StartupLock` directly
+
+The bundle is the intended way to use the library, but `StartupLock.acquire(...)` is public. It returns an
+`AcquireResult` instead of throwing for expected outcomes, and it never closes the `DynamoDbClient` you pass in:
+
+```java
+var result = StartupLock.acquire(dynamoDb, tableName, lockKey, ownerName, Duration.ofMinutes(5));
+if (result instanceof AcquireResult.Acquired acquired) {
+    try {
+        // ... do the work that needs the lock
+    } finally {
+        acquired.lock().release();   // idempotent, and never throws
+    }
+} else if (result instanceof AcquireResult.TimedOut timedOut) {
+    // still held by timedOut.heldBy() after timedOut.waited()
+} else if (result instanceof AcquireResult.Failed failed) {
+    // the lock service failed: failed.cause()
+}
+```
 
 ## DynamoDB table and IAM
 
 The table must already exist; the library never creates it. It needs a String partition key named `key` and no sort
-key. It can be the same table as `dynamodb-leader-latch`, since the keys do not overlap.
+key. It can be the same table as `dynamodb-leader-latch`, because the schema is the same and the keys are different:
+leader latch keys are chosen by the service, while these start with `kiwi-startup-lock-` unless you set `lockKey`.
 
-Required permissions are `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, and `dynamodb:DeleteItem`.
-Unlike the leader latch, `dynamodb:Scan` is not used.
+The calls this library makes are `GetItem`, `PutItem`, `UpdateItem`, and `DeleteItem`, so those are the permissions
+needed. Unlike the leader latch, `dynamodb:Scan` is not used (I checked the lock client's source for the code paths
+used here; DynamoDB Local does not enforce IAM, so confirm this in a smoke run against the real table).
 
-The library never closes a `DynamoDbClient` it did not create.
+`StartupLock` never closes a `DynamoDbClient` it is given. The bundle closes the client that it builds or gets from
+its supplier.
 
 ## Testing
 

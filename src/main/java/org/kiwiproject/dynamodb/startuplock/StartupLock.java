@@ -48,7 +48,8 @@ public final class StartupLock {
      * If another owner holds the lock and keeps heartbeating, this returns {@link AcquireResult.TimedOut} after
      * {@code maxWait}. If the holder died, its lease (30 seconds) must expire first, so a {@code maxWait} shorter than
      * that cannot take over a lock from a dead holder. If the lock service fails, this returns
-     * {@link AcquireResult.Failed} immediately; it does not keep retrying until {@code maxWait}.
+     * {@link AcquireResult.Failed} as soon as the failing call returns; it does not keep retrying until
+     * {@code maxWait}.
      *
      * @throws InterruptedException if the thread is interrupted while waiting; nothing is left running
      */

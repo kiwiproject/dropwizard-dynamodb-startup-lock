@@ -46,8 +46,8 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     private final Supplier<DynamoDbClient> dynamoDbClientFactory;
 
     /**
-     * Uses a client with the default region and credentials and short, bounded timeouts, so an unreachable DynamoDB
-     * delays startup by seconds and not minutes.
+     * Uses a client with the default region and credentials and short, bounded timeouts (2 seconds per attempt, 5
+     * seconds per call), so an unreachable DynamoDB delays startup by about 5 seconds and not minutes.
      *
      * @param configurationProvider gets the lock configuration from the application's configuration
      * @param ownerNameProvider     gets the owner name recorded in the lock row, which should identify the service,
@@ -72,7 +72,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
 
     /**
      * One attempt may take at most 2 seconds, and all attempts (including retries) at most 5 seconds, which is also
-     * the heartbeat period. So the worst case for a failed acquire is a few seconds.
+     * the heartbeat period. So the worst case for a failed acquire is about 5 seconds.
      */
     private static DynamoDbClient newBoundedClient() {
         return DynamoDbClient.builder()
