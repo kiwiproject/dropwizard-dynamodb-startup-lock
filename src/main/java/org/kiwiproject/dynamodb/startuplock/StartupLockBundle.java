@@ -35,15 +35,15 @@ import java.util.function.Supplier;
  * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
  * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
  * port-collision races; it does not guarantee they cannot happen. Startup is stopped only by thread interruption, or
- * by a lock that is enabled with no table name configured or a blank owner name (mistakes in the application). A
- * table that does not exist, access being denied, a wrong key schema, a client that cannot be created (for example no region or
- * credentials), or an IP address that cannot be determined also fail open but are logged at ERROR, since they are
- * almost certainly configuration problems.
+ * by a lock that is enabled with no table name configured, a blank owner name, or a client supplier that returns
+ * null (mistakes in the application). A table that does not exist, access being denied, a wrong key schema, a client
+ * that cannot be created (for example no region or credentials), or an IP address that cannot be determined also fail
+ * open but are logged at ERROR, since they are almost certainly configuration problems.
  * <p>
- * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock. The bundle must be
- * added in {@code initialize()}, before the configuration is available, so a service that does not need the lock
- * (for example one with static ports) turns it off with {@code enabled: false} in its
- * {@link StartupLockConfiguration}; then no client is built and DynamoDB is never contacted.
+ * The bundle closes the {@link DynamoDbClient} after releasing the lock: the default one it builds, or the one a
+ * supplier returns. The bundle must be added in {@code initialize()}, before the configuration is available, so a
+ * service that does not need the lock (for example one with static ports) turns it off with {@code enabled: false} in
+ * its {@link StartupLockConfiguration}; then no client is built and DynamoDB is never contacted.
  *
  * @param <C> the application's configuration type
  */
