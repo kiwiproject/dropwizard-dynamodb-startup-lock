@@ -26,6 +26,26 @@ class StartupLockConfigurationTest {
     }
 
     @Test
+    void ofDefaults_hasNoTable_andTheDefaultForEverythingElse() {
+        var config = StartupLockConfiguration.ofDefaults();
+
+        assertThat(config.tableName()).isNull();
+        assertThat(config.hasTableName()).isFalse();
+        assertThat(config.lockKey()).isNull();
+        assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT);
+        assertThat(config.enabled()).isTrue();
+    }
+
+    @Test
+    void ofDefaults_getsATable_fromWithTableNameIfMissing() {
+        var config = StartupLockConfiguration.ofDefaults().withTableNameIfMissing("default-table");
+
+        assertThat(config.tableName()).isEqualTo("default-table");
+        assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT);
+        assertThat(config.enabled()).isTrue();
+    }
+
+    @Test
     void resolveLockKey_usesConfiguredKeyVerbatim() {
         var config = new StartupLockConfiguration("locks", "functional-test-1", Duration.seconds(10), null);
 
@@ -110,7 +130,7 @@ class StartupLockConfigurationTest {
 
     @Test
     void withTableNameIfMissing_fillsNullAndBlank_butKeepsAnExistingTable() {
-        assertThat(new StartupLockConfiguration(null, null, null, null).withTableNameIfMissing("default").tableName())
+        assertThat(StartupLockConfiguration.ofDefaults().withTableNameIfMissing("default").tableName())
                 .isEqualTo("default");
         assertThat(new StartupLockConfiguration(" ", null, null, null).withTableNameIfMissing("default").tableName())
                 .isEqualTo("default");

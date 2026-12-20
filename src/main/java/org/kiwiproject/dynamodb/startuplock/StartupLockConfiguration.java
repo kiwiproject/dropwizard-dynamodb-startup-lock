@@ -67,6 +67,15 @@ public record StartupLockConfiguration(@Nullable String tableName,
         return new StartupLockConfiguration(tableName, null, null, null);
     }
 
+    /**
+     * Use the defaults for everything: the lock is enabled, with the default lock key and maximum wait, and no table
+     * name, which the application can supply with {@link #withTableNameIfMissing(String)}. Use it as the initial value
+     * of the field in the application's configuration class, so that {@code startupLock} can be left out of the YAML.
+     */
+    public static StartupLockConfiguration ofDefaults() {
+        return new StartupLockConfiguration(null, null, null, null);
+    }
+
     /** Do not take the startup lock. No table is needed and DynamoDB is never contacted. */
     public static StartupLockConfiguration disabled() {
         return new StartupLockConfiguration(null, null, null, false);

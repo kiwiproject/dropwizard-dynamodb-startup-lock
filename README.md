@@ -52,8 +52,12 @@ In your configuration class:
 
 ```java
 @NotNull
-private StartupLockConfiguration startupLock;   // plus getter/setter
+private StartupLockConfiguration startupLock = StartupLockConfiguration.ofDefaults();   // plus getter/setter
 ```
+
+Starting from `ofDefaults()` (the lock enabled, with the default key and wait, and no table) means the `startupLock`
+section can be left out of the YAML completely when the application supplies the table name, as described below.
+Without an initial value, the section is required in every service's YAML.
 
 `@NotNull` matters: the bundle needs the configuration, and a missing one would otherwise fail startup with a
 `NullPointerException` instead of a clear configuration error. A blank `lockKey` is rejected when the YAML is parsed.
