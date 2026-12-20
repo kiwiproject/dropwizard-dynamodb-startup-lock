@@ -3,6 +3,7 @@ package org.kiwiproject.dynamodb.startuplock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -233,8 +234,10 @@ class StartupLockBundleTest {
         var app = support(TestApp.class, "30 seconds");
         app.before();
         try {
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(LOCK_HELD_DURING_START).isTrue();
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(LOCK_HELD_DURING_START).isTrue()
+            );
             await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
             assertThat(warned()).isFalse();
         } finally {
@@ -260,12 +263,15 @@ class StartupLockBundleTest {
         var app = support(TestApp.class, "1 second");
         try {
             app.before();
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(warned()).isTrue();
-            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
-                    .anyMatch(m -> m.contains("other-service-9.9-9090") && m.contains("test-service-1.0-pid1234"));
-            // not ours to release: the other owner still holds it
-            assertThat(lockRowExists()).isTrue();
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(warned()).isTrue(),
+                    () -> assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                            .anyMatch(m -> m.contains("other-service-9.9-9090")
+                                    && m.contains("test-service-1.0-pid1234")),
+                    // not ours to release: the other owner still holds it
+                    () -> assertThat(lockRowExists()).isTrue()
+            );
         } finally {
             app.after();
             holder.release();
@@ -280,11 +286,13 @@ class StartupLockBundleTest {
                 ConfigOverride.config("startupLock.lockKey", LOCK_KEY));
         try {
             app.before();
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(loggedAt(Level.ERROR)).isTrue();
-            assertThat(warned()).isFalse();
-            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
-                    .anyMatch(m -> m.contains(missingTable) && m.contains("configuration problem"));
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(loggedAt(Level.ERROR)).isTrue(),
+                    () -> assertThat(warned()).isFalse(),
+                    () -> assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                            .anyMatch(m -> m.contains(missingTable) && m.contains("configuration problem"))
+            );
         } finally {
             app.after();
         }
@@ -299,11 +307,13 @@ class StartupLockBundleTest {
             app.before();
             var elapsed = Duration.ofNanos(System.nanoTime() - start);
 
-            assertThat(app.getLocalPort()).isPositive();
-            // unreachable could be an outage, so it is a warning and not the configuration-problem error
-            assertThat(warned()).isTrue();
-            assertThat(loggedAt(Level.ERROR)).isFalse();
-            assertThat(elapsed).isLessThan(Duration.ofSeconds(30));
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    // unreachable could be an outage, so it is a warning and not the configuration-problem error
+                    () -> assertThat(warned()).isTrue(),
+                    () -> assertThat(loggedAt(Level.ERROR)).isFalse(),
+                    () -> assertThat(elapsed).isLessThan(Duration.ofSeconds(30))
+            );
         } finally {
             app.after();
         }
@@ -316,9 +326,11 @@ class StartupLockBundleTest {
                 ConfigOverride.config("startupLock.enabled", "false"));
         try {
             app.before();
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(LOCK_HELD_DURING_START).isFalse();
-            assertThat(warned()).isFalse();
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(LOCK_HELD_DURING_START).isFalse(),
+                    () -> assertThat(warned()).isFalse()
+            );
         } finally {
             app.after();
         }
@@ -343,8 +355,10 @@ class StartupLockBundleTest {
                 ConfigOverride.config("startupLock.maxWait", "30 seconds"));
         app.before();
         try {
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(LOCK_HELD_DURING_START).isTrue();
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(LOCK_HELD_DURING_START).isTrue()
+            );
             await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
         } finally {
             app.after();
@@ -358,8 +372,10 @@ class StartupLockBundleTest {
             app.before();
 
             // The table name only exists in the parsed configuration (it was set as a config override)
-            assertThat(TABLE_SEEN_BY_CLIENT_FACTORY.get()).isEqualTo(table);
-            assertThat(LOCK_HELD_DURING_START).isTrue();
+            assertAll(
+                    () -> assertThat(TABLE_SEEN_BY_CLIENT_FACTORY.get()).isEqualTo(table),
+                    () -> assertThat(LOCK_HELD_DURING_START).isTrue()
+            );
         } finally {
             app.after();
         }
@@ -382,11 +398,13 @@ class StartupLockBundleTest {
         var app = support(ClientCannotBeCreatedApp.class, "30 seconds");
         try {
             app.before();
-            assertThat(app.getLocalPort()).isPositive();
-            assertThat(loggedAt(Level.ERROR)).isTrue();
-            assertThat(warned()).isFalse();
-            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
-                    .anyMatch(m -> m.contains("could not create the DynamoDbClient"));
+            assertAll(
+                    () -> assertThat(app.getLocalPort()).isPositive(),
+                    () -> assertThat(loggedAt(Level.ERROR)).isTrue(),
+                    () -> assertThat(warned()).isFalse(),
+                    () -> assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                            .anyMatch(m -> m.contains("could not create the DynamoDbClient"))
+            );
         } finally {
             app.after();
         }
@@ -418,11 +436,13 @@ class StartupLockBundleTest {
             thread.interrupt();
             thread.join(15_000);
 
-            assertThat(thread.isAlive()).isFalse();
-            assertThat(thrown.get())
-                    .isInstanceOf(InterruptedException.class)
-                    .hasMessageContaining(LOCK_KEY);
-            assertThat(interruptedFlag).isTrue();
+            assertAll(
+                    () -> assertThat(thread.isAlive()).isFalse(),
+                    () -> assertThat(thrown.get())
+                            .isInstanceOf(InterruptedException.class)
+                            .hasMessageContaining(LOCK_KEY),
+                    () -> assertThat(interruptedFlag).isTrue()
+            );
         } finally {
             holder.release();
         }
