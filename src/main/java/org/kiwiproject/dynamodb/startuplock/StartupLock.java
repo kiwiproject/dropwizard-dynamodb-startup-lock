@@ -102,7 +102,7 @@ public final class StartupLock {
 
             while (true) {
                 if (Thread.interrupted()) {
-                    throw new InterruptedException("Interrupted while acquiring startup lock " + lockKey);
+                    throw new InterruptedException("The interrupt flag was set");
                 }
                 try {
                     var lockItem = lockClient.acquireLock(options);
@@ -123,12 +123,13 @@ public final class StartupLock {
                 }
             }
         } catch (InterruptedException e) {
-            throw e;
+            // Same type, but with the lock key, since the original says only something like "sleep interrupted"
+            throw interruptedWhileAcquiring(lockKey, e);
         } catch (RuntimeException e) {
             // An interrupt during an HTTP call surfaces as the SDK's AbortedException, which the lock client
             // swallows; it is still an interrupt, and must not be reported as a lock service failure.
             if (Thread.interrupted() || isInterruption(e)) {
-                throw new InterruptedException("Interrupted while acquiring startup lock " + lockKey);
+                throw interruptedWhileAcquiring(lockKey, e);
             }
             // includes LockNotGrantedException (other than "currently unavailable") and AWS SDK exceptions
             return new AcquireResult.Failed(e);
@@ -137,6 +138,12 @@ public final class StartupLock {
                 closeQuietly(lockClient);
             }
         }
+    }
+
+    private static InterruptedException interruptedWhileAcquiring(String lockKey, Throwable cause) {
+        var interrupted = new InterruptedException("Interrupted while acquiring startup lock " + lockKey);
+        interrupted.initCause(cause);
+        return interrupted;
     }
 
     private static boolean isInterruption(Throwable e) {

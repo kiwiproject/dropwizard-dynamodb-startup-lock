@@ -1,7 +1,5 @@
 package org.kiwiproject.dynamodb.startuplock;
 
-import static java.util.Objects.nonNull;
-
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -16,7 +14,6 @@ import software.amazon.awssdk.services.dynamodb.model.KeySchemaElement;
 import software.amazon.awssdk.services.dynamodb.model.KeyType;
 import software.amazon.awssdk.services.dynamodb.model.ScalarAttributeType;
 import software.amazon.dynamodb.services.local.main.ServerRunner;
-import software.amazon.dynamodb.services.local.server.DynamoDBProxyServer;
 
 import java.net.ServerSocket;
 import java.net.URI;
@@ -31,12 +28,15 @@ import java.util.UUID;
 final class DynamoDbLocalSupport {
 
     private static final int PORT = freePort();
-    private static final DynamoDBProxyServer SERVER = startServer();
+
+    static {
+        startServer();
+    }
 
     private DynamoDbLocalSupport() {
     }
 
-    private static DynamoDBProxyServer startServer() {
+    private static void startServer() {
         try {
             var server = ServerRunner.createServerFromCommandLineArgs(
                     new String[]{"-inMemory", "-port", String.valueOf(PORT)});
@@ -48,7 +48,6 @@ final class DynamoDbLocalSupport {
                     // shutting down anyway
                 }
             }));
-            return server;
         } catch (Exception e) {
             throw new IllegalStateException("Unable to start DynamoDB Local", e);
         }
@@ -101,9 +100,5 @@ final class DynamoDbLocalSupport {
                 .consistentRead(true)
                 .build());
         return response.hasItem() && !response.item().isEmpty();
-    }
-
-    static boolean serverIsRunning() {
-        return nonNull(SERVER);
     }
 }

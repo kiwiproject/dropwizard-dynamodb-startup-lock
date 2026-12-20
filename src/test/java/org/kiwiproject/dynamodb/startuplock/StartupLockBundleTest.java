@@ -387,7 +387,9 @@ class StartupLockBundleTest {
             thread.join(15_000);
 
             assertThat(thread.isAlive()).isFalse();
-            assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+            assertThat(thrown.get())
+                    .isInstanceOf(InterruptedException.class)
+                    .hasMessageContaining(LOCK_KEY);
             assertThat(interruptedFlag).isTrue();
         } finally {
             holder.release();

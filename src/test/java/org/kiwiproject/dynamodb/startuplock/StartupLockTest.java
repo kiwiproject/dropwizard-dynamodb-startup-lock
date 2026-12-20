@@ -45,7 +45,6 @@ class StartupLockTest {
 
     @BeforeAll
     static void setUp() {
-        assertThat(DynamoDbLocalSupport.serverIsRunning()).isTrue();
         dynamoDb = DynamoDbLocalSupport.newClient();
         table = DynamoDbLocalSupport.createLockTable();
     }
@@ -297,7 +296,10 @@ class StartupLockTest {
             waiter.join(10_000);
 
             assertThat(waiter.isAlive()).isFalse();
-            assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+            assertThat(thrown.get())
+                    .isInstanceOf(InterruptedException.class)
+                    .hasMessageContaining("Interrupted while acquiring startup lock " + key)
+                    .hasCauseInstanceOf(Exception.class);
             assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsWithHolder);
         } finally {
             holder.release();
