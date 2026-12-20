@@ -87,7 +87,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
 
         DynamoDbClient dynamoDb = null;
         try {
-            var lockKey = lockConfig.lockKey();
+            var lockKey = lockConfig.resolveLockKey();
             dynamoDb = dynamoDbClientFactory.get();
 
             var result = StartupLock.acquire(dynamoDb, lockConfig.tableName(), lockKey, ownerName,

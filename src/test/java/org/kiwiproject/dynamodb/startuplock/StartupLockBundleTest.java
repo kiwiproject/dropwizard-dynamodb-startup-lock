@@ -82,7 +82,7 @@ class StartupLockBundleTest {
                 public void start() {
                     try {
                         LOCK_HELD_DURING_START.set(DynamoDbLocalSupport.lockRowExists(
-                                observer, configuration.startupLock.tableName(), configuration.startupLock.lockKey()));
+                                observer, configuration.startupLock.tableName(), configuration.startupLock.resolveLockKey()));
                     } catch (RuntimeException e) {
                         LOCK_HELD_DURING_START.set(false); // e.g. the table does not exist
                     }
@@ -152,7 +152,7 @@ class StartupLockBundleTest {
     private DropwizardTestSupport<TestConfig> support(Class<? extends Application<TestConfig>> app, String maxWait) {
         return new DropwizardTestSupport<>(app, CONFIG,
                 ConfigOverride.config("startupLock.tableName", table),
-                ConfigOverride.config("startupLock.hostname", HOST),
+                ConfigOverride.config("startupLock.lockKey", LOCK_KEY),
                 ConfigOverride.config("startupLock.maxWait", maxWait));
     }
 
@@ -214,7 +214,7 @@ class StartupLockBundleTest {
     void startsWithoutLock_whenTableDoesNotExist() throws Exception {
         var app = new DropwizardTestSupport<>(TestApp.class, CONFIG,
                 ConfigOverride.config("startupLock.tableName", "no-such-table-" + UUID.randomUUID()),
-                ConfigOverride.config("startupLock.hostname", HOST));
+                ConfigOverride.config("startupLock.lockKey", LOCK_KEY));
         try {
             app.before();
             assertThat(app.getLocalPort()).isPositive();
@@ -248,7 +248,7 @@ class StartupLockBundleTest {
         var bundle = new StartupLockBundle<TestConfig>(
                 c -> c.startupLock, c -> "owner", DynamoDbLocalSupport::newClient);
         var config = new TestConfig();
-        config.startupLock = new StartupLockConfiguration(table, HOST, io.dropwizard.util.Duration.minutes(5));
+        config.startupLock = new StartupLockConfiguration(table, LOCK_KEY, io.dropwizard.util.Duration.minutes(5));
 
         var thrown = new AtomicReference<Throwable>();
         var interruptedFlag = new AtomicBoolean();

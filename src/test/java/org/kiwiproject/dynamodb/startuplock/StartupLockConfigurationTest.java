@@ -14,16 +14,35 @@ class StartupLockConfigurationTest {
         var config = StartupLockConfiguration.ofTable("locks");
 
         assertThat(config.tableName()).isEqualTo("locks");
-        assertThat(config.hostname()).isNull();
+        assertThat(config.lockKey()).isNull();
         assertThat(config.maxWait()).isEqualTo(Duration.minutes(5));
-        assertThat(config.lockKey()).startsWith("startup-").hasSizeGreaterThan("startup-".length());
+        assertThat(config.resolveLockKey()).startsWith("startup-").hasSizeGreaterThan("startup-".length());
     }
 
     @Test
-    void lockKey_usesConfiguredHostname() {
-        var config = new StartupLockConfiguration("locks", "host-1", Duration.seconds(10));
+    void resolveLockKey_usesConfiguredKeyVerbatim() {
+        var config = new StartupLockConfiguration("locks", "functional-test-1", Duration.seconds(10));
 
-        assertThat(config.lockKey()).isEqualTo("startup-host-1");
+        assertThat(config.resolveLockKey()).isEqualTo("functional-test-1");
+    }
+
+    @Test
+    void lockKeyForHost_prefixesTheHostname() {
+        assertThat(StartupLockConfiguration.lockKeyForHost("host-1")).isEqualTo("startup-host-1");
+    }
+
+    @Test
+    void lockKeyForHost_rejectsBlankHostname() {
+        assertThatIllegalArgumentException().isThrownBy(() -> StartupLockConfiguration.lockKeyForHost(" "));
+        assertThatIllegalArgumentException().isThrownBy(() -> StartupLockConfiguration.lockKeyForHost(null));
+    }
+
+    @Test
+    void resolveLockKey_defaultsToLockKeyForThisHost() throws Exception {
+        var hostName = java.net.InetAddress.getLocalHost().getHostName();
+
+        assertThat(StartupLockConfiguration.ofTable("locks").resolveLockKey())
+                .isEqualTo(StartupLockConfiguration.lockKeyForHost(hostName));
     }
 
     @Test
@@ -37,14 +56,14 @@ class StartupLockConfigurationTest {
     void deserializesFromYaml() throws Exception {
         var yaml = """
                 tableName: locks
-                hostname: host-2
+                lockKey: my-key
                 maxWait: 90 seconds
                 """;
 
         var config = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory())
                 .readValue(yaml, StartupLockConfiguration.class);
 
-        assertThat(config).isEqualTo(new StartupLockConfiguration("locks", "host-2", Duration.seconds(90)));
+        assertThat(config).isEqualTo(new StartupLockConfiguration("locks", "my-key", Duration.seconds(90)));
     }
 
     @Test
