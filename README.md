@@ -170,6 +170,11 @@ Labs lock client would add the holder's lease on top of its own wait, would keep
 whole wait, and does not pause between checks when told not to block, so this library does its own polling.) A holder
 that died is only taken over after its lease expires (about 30s), so keep `maxWait` comfortably longer than that.
 
+While waiting, it logs at INFO the first time it finds the lock held (naming the holder and the `maxWait`), and a single
+WARN if the lock is still held after the 30s lease, since a wait that long means the holder is slow to start or has died.
+A short wait logs nothing above INFO. Because services usually log only WARN and above, the WARN is what shows up there;
+the INFO line needs the `org.kiwiproject.dynamodb.startuplock` logger set to INFO.
+
 ### Failure behavior and timing
 
 | Situation | Result |
