@@ -84,6 +84,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
      * One attempt may take at most 2 seconds, and all attempts (including retries) at most 5 seconds, which is also
      * the heartbeat period. So the worst case for a failed acquire is about 5 seconds.
      */
+    @SuppressWarnings({"java:S6241", "java:S6242"}) // deliberately the default region and credentials chains
     private static DynamoDbClient newBoundedClient() {
         return DynamoDbClient.builder()
                 .overrideConfiguration(ClientOverrideConfiguration.builder()
@@ -96,7 +97,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     @Override
     public void run(C configuration, Environment environment) throws Exception {
         var lockConfig = configurationProvider.apply(configuration);
-        if (!lockConfig.enabled()) {
+        if (Boolean.FALSE.equals(lockConfig.enabled())) {
             LOG.info("Startup lock is disabled; starting without it");
             return;
         }

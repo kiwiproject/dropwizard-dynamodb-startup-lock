@@ -382,7 +382,8 @@ class StartupLockBundleTest {
         });
         try {
             thread.start();
-            Thread.sleep(500);
+            // TIMED_WAITING means it has seen the held lock and is pausing before its next check
+            await().atMost(Duration.ofSeconds(10)).until(() -> thread.getState() == Thread.State.TIMED_WAITING);
             thread.interrupt();
             thread.join(15_000);
 

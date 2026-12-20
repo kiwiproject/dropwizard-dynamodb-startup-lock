@@ -61,6 +61,7 @@ public final class StartupLock {
         return acquire(dynamoDb, tableName, lockKey, ownerName, maxWait, Timing.DEFAULT);
     }
 
+    @SuppressWarnings("java:S2093") // ownership of the lock client passes to the StartupLock on success; see finally
     static AcquireResult acquire(DynamoDbClient dynamoDb,
                                  String tableName,
                                  String lockKey,
@@ -76,52 +77,11 @@ public final class StartupLock {
 
         var startNanos = System.nanoTime();
         AmazonDynamoDBLockClient lockClient = null;
-        var acquired = false;
+        AcquireResult result = null;
         try {
-            lockClient = new AmazonDynamoDBLockClient(
-                    AmazonDynamoDBLockClientOptions.builder(dynamoDb, tableName)
-                            .withOwnerName(ownerName)
-                            .withTimeUnit(TimeUnit.MILLISECONDS)
-                            .withLeaseDuration(timing.lease().toMillis())
-                            .withHeartbeatPeriod(timing.heartbeat().toMillis())
-                            .withCreateHeartbeatBackgroundThread(timing.heartbeatThread())
-                            .build());
-
-            // We do the waiting here and not in the lock client: the client keeps retrying network failures until
-            // its wait time is up, which would make an unreachable DynamoDB look like a held lock for minutes.
-            // Skipping its blocking wait makes it fail fast, and "held by someone else" (the only case we keep
-            // polling for) is the distinct LockCurrentlyUnavailableException. That exception is rethrown without
-            // the client sleeping, so we must pause between polls ourselves (see below).
-            var options = AcquireLockOptions.builder(lockKey)
-                    .withTimeUnit(TimeUnit.MILLISECONDS)
-                    .withShouldSkipBlockingWait(true)
-                    .withAdditionalTimeToWaitForLock(0L)
-                    .withRefreshPeriod(timing.pollInterval().toMillis())
-                    .withDeleteLockOnRelease(true)
-                    .build();
-
-            while (true) {
-                if (Thread.interrupted()) {
-                    throw new InterruptedException("The interrupt flag was set");
-                }
-                try {
-                    var lockItem = lockClient.acquireLock(options);
-                    acquired = true;
-                    LOG.info("Acquired startup lock {} as {}", lockKey, ownerName);
-                    return new AcquireResult.Acquired(new StartupLock(lockClient, lockItem));
-                } catch (LockCurrentlyUnavailableException e) {
-                    var waited = Duration.ofNanos(System.nanoTime() - startNanos);
-                    if (waited.compareTo(maxWait) >= 0) {
-                        return new AcquireResult.TimedOut(waited, currentOwner(lockClient, lockKey));
-                    }
-                    LOG.debug("Startup lock {} is held by another owner; waited {} of {}", lockKey, waited, maxWait);
-
-                    // Without this pause the loop would call DynamoDB continuously (thousands of calls a second)
-                    var remaining = maxWait.minus(waited);
-                    var pause = timing.pollInterval().compareTo(remaining) < 0 ? timing.pollInterval() : remaining;
-                    TimeUnit.NANOSECONDS.sleep(pause.toNanos());
-                }
-            }
+            lockClient = newLockClient(dynamoDb, tableName, ownerName, timing);
+            result = pollForLock(lockClient, lockKey, ownerName, maxWait, timing, startNanos);
+            return result;
         } catch (InterruptedException e) {
             // Same type, but with the lock key, since the original says only something like "sleep interrupted"
             throw interruptedWhileAcquiring(lockKey, e);
@@ -134,8 +94,67 @@ public final class StartupLock {
             // includes LockNotGrantedException (other than "currently unavailable") and AWS SDK exceptions
             return new AcquireResult.Failed(e);
         } finally {
-            if (!acquired && nonNull(lockClient)) {
+            // Not try-with-resources: when the lock is acquired, the lock client is handed to the StartupLock, which
+            // closes it on release. It is closed here only when we are not handing it over.
+            if (nonNull(lockClient) && !(result instanceof AcquireResult.Acquired)) {
                 closeQuietly(lockClient);
+            }
+        }
+    }
+
+    private static AmazonDynamoDBLockClient newLockClient(DynamoDbClient dynamoDb,
+                                                          String tableName,
+                                                          String ownerName,
+                                                          Timing timing) {
+        return new AmazonDynamoDBLockClient(
+                AmazonDynamoDBLockClientOptions.builder(dynamoDb, tableName)
+                        .withOwnerName(ownerName)
+                        .withTimeUnit(TimeUnit.MILLISECONDS)
+                        .withLeaseDuration(timing.lease().toMillis())
+                        .withHeartbeatPeriod(timing.heartbeat().toMillis())
+                        .withCreateHeartbeatBackgroundThread(timing.heartbeatThread())
+                        .build());
+    }
+
+    private static AcquireResult pollForLock(AmazonDynamoDBLockClient lockClient,
+                                             String lockKey,
+                                             String ownerName,
+                                             Duration maxWait,
+                                             Timing timing,
+                                             long startNanos) throws InterruptedException {
+
+        // We do the waiting here and not in the lock client: the client keeps retrying network failures until
+        // its wait time is up, which would make an unreachable DynamoDB look like a held lock for minutes.
+        // Skipping its blocking wait makes it fail fast, and "held by someone else" (the only case we keep
+        // polling for) is the distinct LockCurrentlyUnavailableException. That exception is rethrown without
+        // the client sleeping, so we must pause between polls ourselves (see below).
+        var options = AcquireLockOptions.builder(lockKey)
+                .withTimeUnit(TimeUnit.MILLISECONDS)
+                .withShouldSkipBlockingWait(true)
+                .withAdditionalTimeToWaitForLock(0L)
+                .withRefreshPeriod(timing.pollInterval().toMillis())
+                .withDeleteLockOnRelease(true)
+                .build();
+
+        while (true) {
+            if (Thread.interrupted()) {
+                throw new InterruptedException("The interrupt flag was set");
+            }
+            try {
+                var lockItem = lockClient.acquireLock(options);
+                LOG.info("Acquired startup lock {} as {}", lockKey, ownerName);
+                return new AcquireResult.Acquired(new StartupLock(lockClient, lockItem));
+            } catch (LockCurrentlyUnavailableException e) {
+                var waited = Duration.ofNanos(System.nanoTime() - startNanos);
+                if (waited.compareTo(maxWait) >= 0) {
+                    return new AcquireResult.TimedOut(waited, currentOwner(lockClient, lockKey));
+                }
+                LOG.debug("Startup lock {} is held by another owner; waited {} of {}", lockKey, waited, maxWait);
+
+                // Without this pause the loop would call DynamoDB continuously (thousands of calls a second)
+                var remaining = maxWait.minus(waited);
+                var pause = timing.pollInterval().compareTo(remaining) < 0 ? timing.pollInterval() : remaining;
+                TimeUnit.NANOSECONDS.sleep(pause.toNanos());
             }
         }
     }
