@@ -100,12 +100,14 @@ startupLock:
 
 The bundle builds its own `DynamoDbClient` (default region and credentials, 2s per attempt and 5s per call
 timeouts) and closes it after releasing the lock. To customize the client (for example to set an endpoint, region, or
-credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle still closes what the supplier returns.
+credentials), pass a `Function<C, DynamoDbClient>` as a third argument, which builds the client from the application's
+configuration; the bundle closes what it returns (see below).
 
 ### Custom client (custom key stores and trust stores, endpoints, timeouts)
 
 Where the default client is not enough, such as an environment with its own certificate authority, a mutual TLS
-requirement, or a private DynamoDB endpoint, pass a `Supplier<DynamoDbClient>`:
+requirement, or a private DynamoDB endpoint, pass a function that builds the client from the application's
+configuration, so its settings (such as the key store and trust store paths) can come from the YAML:
 
 ```java
 bootstrap.addBundle(new StartupLockBundle<MyConfiguration>(
@@ -115,13 +117,14 @@ bootstrap.addBundle(new StartupLockBundle<MyConfiguration>(
 ```
 
 ```java
-static DynamoDbClient newDynamoDbClient() {
+static DynamoDbClient newDynamoDbClient(MyConfiguration configuration) {
     TrustManager[] trustManagers;
     KeyManager[] keyManagers;
     try {
-        // load these from your trust store and key store with KeyStore, TrustManagerFactory and KeyManagerFactory
-        trustManagers = loadTrustManagers();
-        keyManagers = loadKeyManagers();
+        // load these from the trust store and key store named in the configuration, with KeyStore,
+        // TrustManagerFactory and KeyManagerFactory
+        trustManagers = loadTrustManagers(configuration);
+        keyManagers = loadKeyManagers(configuration);
     } catch (GeneralSecurityException | IOException e) {
         throw new IllegalStateException("Unable to load the key store or trust store", e);
     }
@@ -136,7 +139,7 @@ static DynamoDbClient newDynamoDbClient() {
     return DynamoDbClient.builder()
             .httpClientBuilder(httpClientBuilder)
             .region(Region.US_EAST_1)
-            .endpointOverride(URI.create("https://dynamodb.example.internal"))
+            .endpointOverride(URI.create(configuration.getDynamoDbEndpoint()))
             .overrideConfiguration(ClientOverrideConfiguration.builder()
                     .apiCallAttemptTimeout(Duration.ofSeconds(2))
                     .apiCallTimeout(Duration.ofSeconds(5))
@@ -147,10 +150,12 @@ static DynamoDbClient newDynamoDbClient() {
 
 Things to know when supplying your own client:
 
-- The supplier runs only when the lock is enabled, after the configuration is parsed. The bundle closes the client it
-  returns, after releasing the lock (or straight away if the lock was not acquired). Pass the HTTP client as a
+- The function runs only when the lock is enabled, with the parsed configuration (it has to be a function of the
+  configuration, because the bundle is created in `initialize()`, before the configuration exists). If your client does
+  not depend on the configuration, ignore the parameter: `configuration -> newDynamoDbClient()`. The bundle closes the
+  client it returns, after releasing the lock (or straight away if the lock was not acquired). Pass the HTTP client as a
   *builder*, as above, so that closing the `DynamoDbClient` also closes the HTTP client.
-- If the supplier throws, the bundle logs an ERROR and starts without the lock, as for any other configuration
+- If the function throws, the bundle logs an ERROR and starts without the lock, as for any other configuration
   problem. If it returns `null`, startup fails.
 - Set the timeouts yourself: the 2s per attempt and 5s per call limits only apply to the default client. Keep
   `apiCallTimeout` at or below the 5s heartbeat period, so that a stalled call cannot outlast the heartbeat.
@@ -239,7 +244,7 @@ needed. Unlike the leader latch, `dynamodb:Scan` is not used (I checked the lock
 used here; DynamoDB Local does not enforce IAM, so confirm this in a smoke run against the real table).
 
 `StartupLock` never closes a `DynamoDbClient` it is given. The bundle closes the client that it builds or gets from
-its supplier.
+its client factory.
 
 ## Testing
 

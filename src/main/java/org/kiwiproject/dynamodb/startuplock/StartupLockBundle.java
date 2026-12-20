@@ -18,7 +18,6 @@ import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
 
 import java.time.Duration;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 /**
  * Takes a per-host {@link StartupLock} when the bundle runs, and releases it once the Jetty server has started (so
@@ -40,10 +39,11 @@ import java.util.function.Supplier;
  * that cannot be created (for example no region or credentials), or an IP address that cannot be determined also fail
  * open but are logged at ERROR, since they are almost certainly configuration problems.
  * <p>
- * The bundle closes the {@link DynamoDbClient} after releasing the lock: the default one it builds, or the one a
- * supplier returns. The bundle must be added in {@code initialize()}, before the configuration is available, so a
- * service that does not need the lock (for example one with static ports) turns it off with {@code enabled: false} in
- * its {@link StartupLockConfiguration}; then no client is built and DynamoDB is never contacted.
+ * The bundle closes the {@link DynamoDbClient} after releasing the lock: the default one it builds, or the one the
+ * client factory you give it returns. The bundle must be added in {@code initialize()}, before the
+ * configuration is available, so a service that does not need the lock (for example one with static ports) turns it
+ * off with {@code enabled: false} in its {@link StartupLockConfiguration}; then no client is built and DynamoDB is
+ * never contacted.
  *
  * @param <C> the application's configuration type
  */
@@ -52,7 +52,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
 
     private final Function<C, StartupLockConfiguration> configurationProvider;
     private final Function<C, String> ownerNameProvider;
-    private final Supplier<DynamoDbClient> dynamoDbClientFactory;
+    private final Function<C, DynamoDbClient> dynamoDbClientFactory;
 
     /**
      * Uses a client with the default region and credentials and short, bounded timeouts (2 seconds per attempt, 5
@@ -66,16 +66,24 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
      */
     public StartupLockBundle(Function<C, StartupLockConfiguration> configurationProvider,
                              Function<C, String> ownerNameProvider) {
-        this(configurationProvider, ownerNameProvider, StartupLockBundle::newBoundedClient);
+        this(configurationProvider, ownerNameProvider, configuration -> newBoundedClient());
     }
 
     /**
-     * Use your own client, for example to set a region, endpoint, or credentials. Bound its timeouts yourself (see
-     * the README). The bundle closes the client it gets from the factory.
+     * Use your own client, built from the application's configuration, for example to set a region, endpoint,
+     * credentials, or key stores and trust stores from the YAML. Bound its timeouts yourself (see the README). The
+     * bundle closes the client it gets from the factory.
+     * <p>
+     * The factory runs when the bundle runs, with the parsed configuration, and only if the lock is enabled. (It is a
+     * function of the configuration, and not a supplier, because the bundle is created in {@code initialize()}, before
+     * the configuration is available.) If it does not need the configuration, ignore it. If it throws, startup
+     * continues without the lock, and the failure is logged at ERROR. If it returns {@code null}, startup fails.
+     *
+     * @param dynamoDbClientFactory builds the client from the application's configuration
      */
     public StartupLockBundle(Function<C, StartupLockConfiguration> configurationProvider,
                              Function<C, String> ownerNameProvider,
-                             Supplier<DynamoDbClient> dynamoDbClientFactory) {
+                             Function<C, DynamoDbClient> dynamoDbClientFactory) {
         this.configurationProvider = requireNonNull(configurationProvider, "configurationProvider must not be null");
         this.ownerNameProvider = requireNonNull(ownerNameProvider, "ownerNameProvider must not be null");
         this.dynamoDbClientFactory = requireNonNull(dynamoDbClientFactory, "dynamoDbClientFactory must not be null");
@@ -128,7 +136,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
 
         DynamoDbClient dynamoDb;
         try {
-            dynamoDb = dynamoDbClientFactory.get();
+            dynamoDb = dynamoDbClientFactory.apply(configuration);
         } catch (RuntimeException e) {
             LOG.error("The startup lock {} is NOT working for {}: could not create the DynamoDbClient, which is almost"
                             + " certainly a configuration problem (check the AWS region and credentials); continuing"
