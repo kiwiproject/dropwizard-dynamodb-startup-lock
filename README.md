@@ -20,10 +20,11 @@ on the same host at the same time do not choose the same ports.
 
 ## How it works
 
-- By default the lock key is `startup-<hostname>`, so all services on a host compete for the same lock. You can set
+- By default the lock key is `kiwi-startup-lock-<ip address>` (from `InetAddress.getLocalHost()`, as in the ZooKeeper lock this
+  replaces), so all services on a host compete for the same lock. You can set
   `lockKey` to override it (for example to isolate functional tests in a real AWS environment); it is then used
   verbatim, so keep it per host and not per service if it is meant to prevent port collisions.
-  `StartupLockConfiguration.lockKeyForHost(hostname)` builds a key that follows the default `startup-<hostname>`
+  `StartupLockConfiguration.lockKeyForHost(host)` builds a key that follows the default `kiwi-startup-lock-<ip address>`
   convention.
 - The owner name (you provide it; use service name, version, and port) is stored in the lock row so you can see who
   holds the lock.
@@ -55,7 +56,7 @@ private StartupLockConfiguration startupLock;   // plus getter/setter
 startupLock:
   tableName: service-leader-locks
   maxWait: 5 minutes          # optional, default 5 minutes
-  # lockKey: my-test-key      # optional, default is startup-<this machine's host name>
+  # lockKey: my-test-key      # optional, default is kiwi-startup-lock-<this machine's IP address>
 ```
 
 In your application:

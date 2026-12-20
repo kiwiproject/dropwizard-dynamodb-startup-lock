@@ -36,7 +36,7 @@ class StartupLockBundleTest {
 
     private static final String CONFIG = ResourceHelpers.resourceFilePath("test-config.yml");
     private static final String HOST = "bundle-test-host";
-    private static final String LOCK_KEY = "startup-" + HOST;
+    private static final String LOCK_KEY = StartupLockConfiguration.lockKeyForHost(HOST);
     private static final Timing FAST =
             new Timing(Duration.ofSeconds(2), Duration.ofMillis(500), Duration.ofMillis(100), true);
 

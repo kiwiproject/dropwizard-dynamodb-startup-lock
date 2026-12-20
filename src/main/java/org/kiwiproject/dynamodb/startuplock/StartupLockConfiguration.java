@@ -20,13 +20,14 @@ import org.jspecify.annotations.Nullable;
  *   enabled: false
  * </pre>
  * <p>
- * The lock is per host: by default its key is {@code startup-<hostname>}, so every service on a host competes for the
- * same lock. Setting {@code lockKey} overrides that, for example to isolate functional tests in a shared table. The
+ * The lock is per host: by default its key is {@code kiwi-startup-lock-<ip address>}, so every service on a host competes for the
+ * same lock. The IP address is the one from {@code InetAddress.getLocalHost()}, as in the ZooKeeper startup lock this
+ * replaces. Setting {@code lockKey} overrides that, for example to isolate functional tests in a shared table. The
  * key is then used verbatim, so keep it per host (and not per service) if it is meant to prevent port collisions.
  *
  * @param tableName the existing DynamoDB table (String partition key named "key", no sort key); required unless
  *                  {@code enabled} is false
- * @param lockKey   overrides the whole lock key; optional, defaults to {@code startup-<hostname>}
+ * @param lockKey   overrides the whole lock key; optional, defaults to {@code kiwi-startup-lock-<ip address>}
  * @param maxWait   the longest to wait for the lock before starting without it; optional, defaults to 5 minutes
  * @param enabled   false to not take the lock at all; optional, defaults to true
  */
@@ -53,7 +54,7 @@ public record StartupLockConfiguration(@Nullable String tableName,
         }
     }
 
-    private static final String LOCK_KEY_PREFIX = "startup-";
+    private static final String LOCK_KEY_PREFIX = "kiwi-startup-lock-";
 
     /** Use the default lock key and maximum wait. */
     public static StartupLockConfiguration ofTable(String tableName) {
@@ -66,32 +67,34 @@ public record StartupLockConfiguration(@Nullable String tableName,
     }
 
     /**
-     * The per-host lock key for the given host name, {@code startup-<hostname>}. This is also the default key, so
-     * use it when setting {@code lockKey} (for example in functional tests) to follow the same convention.
+     * The per-host lock key for the given host, {@code kiwi-startup-lock-<host>}, where the host is an IP address by default.
+     * This is also the default key, so use it when setting {@code lockKey} (for example in functional tests) to
+     * follow the same convention.
      *
-     * @throws IllegalArgumentException if hostname is blank
+     * @param host the host identifier, normally its IP address
+     * @throws IllegalArgumentException if host is blank
      */
-    public static String lockKeyForHost(String hostname) {
-        if (hostname == null || hostname.isBlank()) {
-            throw new IllegalArgumentException("hostname must not be blank");
+    public static String lockKeyForHost(String host) {
+        if (host == null || host.isBlank()) {
+            throw new IllegalArgumentException("host must not be blank");
         }
-        return LOCK_KEY_PREFIX + hostname;
+        return LOCK_KEY_PREFIX + host;
     }
 
     /**
-     * The key to lock: the configured {@code lockKey} if there is one, otherwise {@code startup-<hostname>}.
+     * The key to lock: the configured {@code lockKey} if there is one, otherwise {@code kiwi-startup-lock-<ip address>}.
      *
-     * @throws IllegalStateException if no key is configured and this machine's host name cannot be determined
+     * @throws IllegalStateException if no key is configured and this machine's IP address cannot be determined
      */
     public String resolveLockKey() {
-        return lockKey != null ? lockKey : lockKeyForHost(localHostName());
+        return lockKey != null ? lockKey : lockKeyForHost(localHostAddress());
     }
 
-    private static String localHostName() {
+    private static String localHostAddress() {
         try {
-            return InetAddress.getLocalHost().getHostName();
+            return InetAddress.getLocalHost().getHostAddress();
         } catch (UnknownHostException e) {
-            throw new IllegalStateException("Cannot determine this host's name; set 'lockKey' explicitly", e);
+            throw new IllegalStateException("Cannot determine this host's IP address; set 'lockKey' explicitly", e);
         }
     }
 }

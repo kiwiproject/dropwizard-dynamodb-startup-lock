@@ -17,7 +17,7 @@ class StartupLockConfigurationTest {
         assertThat(config.lockKey()).isNull();
         assertThat(config.maxWait()).isEqualTo(Duration.minutes(5));
         assertThat(config.enabled()).isTrue();
-        assertThat(config.resolveLockKey()).startsWith("startup-").hasSizeGreaterThan("startup-".length());
+        assertThat(config.resolveLockKey()).startsWith("kiwi-startup-lock-").hasSizeGreaterThan("kiwi-startup-lock-".length());
     }
 
     @Test
@@ -28,22 +28,22 @@ class StartupLockConfigurationTest {
     }
 
     @Test
-    void lockKeyForHost_prefixesTheHostname() {
-        assertThat(StartupLockConfiguration.lockKeyForHost("host-1")).isEqualTo("startup-host-1");
+    void lockKeyForHost_prefixesTheHost() {
+        assertThat(StartupLockConfiguration.lockKeyForHost("10.1.2.3")).isEqualTo("kiwi-startup-lock-10.1.2.3");
     }
 
     @Test
-    void lockKeyForHost_rejectsBlankHostname() {
+    void lockKeyForHost_rejectsBlankHost() {
         assertThatIllegalArgumentException().isThrownBy(() -> StartupLockConfiguration.lockKeyForHost(" "));
         assertThatIllegalArgumentException().isThrownBy(() -> StartupLockConfiguration.lockKeyForHost(null));
     }
 
     @Test
     void resolveLockKey_defaultsToLockKeyForThisHost() throws Exception {
-        var hostName = java.net.InetAddress.getLocalHost().getHostName();
+        var address = java.net.InetAddress.getLocalHost().getHostAddress();
 
         assertThat(StartupLockConfiguration.ofTable("locks").resolveLockKey())
-                .isEqualTo(StartupLockConfiguration.lockKeyForHost(hostName));
+                .isEqualTo(StartupLockConfiguration.lockKeyForHost(address));
     }
 
     @Test
