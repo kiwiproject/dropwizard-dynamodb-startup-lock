@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -126,10 +127,10 @@ class StartupLockTest {
             var maxWait = Duration.ofSeconds(1);
             var result = StartupLock.acquire(dynamoDb, table, key, "waiter", maxWait, FAST);
 
-            assertThat(result).isInstanceOfSatisfying(AcquireResult.TimedOut.class, timedOut -> {
-                assertThat(timedOut.waited()).isGreaterThanOrEqualTo(maxWait);
-                assertThat(timedOut.heldBy()).contains("holder");
-            });
+            assertThat(result).isInstanceOfSatisfying(AcquireResult.TimedOut.class, timedOut -> assertAll(
+                    () -> assertThat(timedOut.waited()).isGreaterThanOrEqualTo(maxWait),
+                    () -> assertThat(timedOut.heldBy()).contains("holder")
+            ));
         } finally {
             holder.release();
         }
@@ -143,14 +144,18 @@ class StartupLockTest {
             // Shorter than the 2s lease, so many polls find the lock held, but not for long enough to warn
             StartupLock.acquire(dynamoDb, table, key, "waiter", Duration.ofSeconds(1), FAST);
 
-            assertThat(logs.list)
-                    .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
-                    .singleElement()
-                    .satisfies(e -> {
-                        assertThat(e.getLevel()).isEqualTo(Level.INFO);
-                        assertThat(e.getFormattedMessage()).contains(key).contains("waiting up to 1s");
-                    });
-            assertThat(logs.list).noneMatch(e -> e.getLevel() == Level.WARN);
+            assertAll(
+                    () -> assertThat(logs.list)
+                            .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
+                            .singleElement()
+                            .satisfies(e -> assertAll(
+                                    () -> assertThat(e.getLevel()).isEqualTo(Level.INFO),
+                                    () -> assertThat(e.getFormattedMessage())
+                                            .contains(key)
+                                            .contains("waiting up to 1s")
+                            )),
+                    () -> assertThat(logs.list).noneMatch(e -> e.getLevel() == Level.WARN)
+            );
         } finally {
             holder.release();
         }
@@ -165,17 +170,19 @@ class StartupLockTest {
             var result = StartupLock.acquire(dynamoDb, table, key, "waiter", Duration.ofSeconds(4), FAST);
             assertThat(result).isInstanceOf(AcquireResult.TimedOut.class);
 
-            assertThat(logs.list)
-                    .filteredOn(e -> e.getLevel() == Level.WARN)
-                    .singleElement()
-                    .satisfies(e -> assertThat(e.getFormattedMessage())
-                            .contains(key)
-                            .contains("still held by holder")
-                            .containsPattern("after waiting [23]s")   // the lease is 2s; allow a late poll
-                            .contains("up to 4s in total"));
-            assertThat(logs.list)
-                    .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
-                    .hasSize(1);
+            assertAll(
+                    () -> assertThat(logs.list)
+                            .filteredOn(e -> e.getLevel() == Level.WARN)
+                            .singleElement()
+                            .satisfies(e -> assertThat(e.getFormattedMessage())
+                                    .contains(key)
+                                    .contains("still held by holder")
+                                    .containsPattern("after waiting [23]s")   // the lease is 2s; allow a late poll
+                                    .contains("up to 4s in total")),
+                    () -> assertThat(logs.list)
+                            .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
+                            .hasSize(1)
+            );
         } finally {
             holder.release();
         }
@@ -207,9 +214,11 @@ class StartupLockTest {
             var result = StartupLock.acquire(
                     countingGetItems(dynamoDb, getItemCalls), table, key, "waiter", Duration.ofSeconds(1), FAST);
 
-            assertThat(result).isInstanceOf(AcquireResult.TimedOut.class);
-            // Without a pause between polls this was thousands of calls a second
-            assertThat(getItemCalls.get()).isBetween(5, 40);
+            assertAll(
+                    () -> assertThat(result).isInstanceOf(AcquireResult.TimedOut.class),
+                    // Without a pause between polls this was thousands of calls a second
+                    () -> assertThat(getItemCalls.get()).isBetween(5, 40)
+            );
         } finally {
             holder.release();
         }
@@ -226,11 +235,14 @@ class StartupLockTest {
 
             deadHolder.release();
 
-            assertThat(logs.list).anyMatch(e -> e.getLevel() == Level.WARN
-                    && e.getFormattedMessage().contains("no longer held"));
-            assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().startsWith("Released startup lock"));
-            // and it must not have deleted the new owner's row
-            assertThat(DynamoDbLocalSupport.lockRowExists(dynamoDb, table, key)).isTrue();
+            assertAll(
+                    () -> assertThat(logs.list).anyMatch(e -> e.getLevel() == Level.WARN
+                            && e.getFormattedMessage().contains("no longer held")),
+                    () -> assertThat(logs.list)
+                            .noneMatch(e -> e.getFormattedMessage().startsWith("Released startup lock")),
+                    // and it must not have deleted the new owner's row
+                    () -> assertThat(DynamoDbLocalSupport.lockRowExists(dynamoDb, table, key)).isTrue()
+            );
         } finally {
             newOwner.release();
         }
@@ -302,9 +314,11 @@ class StartupLockTest {
         var result = StartupLock.acquire(dynamoDb, "no-such-table-" + UUID.randomUUID(), newKey(), "owner",
                 Duration.ofSeconds(30), FAST);
 
-        assertThat(result).isInstanceOfSatisfying(AcquireResult.Failed.class,
-                failed -> assertThat(failed.cause()).isNotNull());
-        assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsBefore);
+        assertAll(
+                () -> assertThat(result).isInstanceOfSatisfying(AcquireResult.Failed.class,
+                        failed -> assertThat(failed.cause()).isNotNull()),
+                () -> assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsBefore)
+        );
     }
 
     @Test
@@ -317,8 +331,10 @@ class StartupLockTest {
             var result = StartupLock.acquire(unreachable, table, newKey(), "owner", Duration.ofMinutes(5), FAST);
             var elapsed = Duration.ofNanos(System.nanoTime() - start);
 
-            assertThat(result).isInstanceOf(AcquireResult.Failed.class);
-            assertThat(elapsed).isLessThan(Duration.ofSeconds(20));
+            assertAll(
+                    () -> assertThat(result).isInstanceOf(AcquireResult.Failed.class),
+                    () -> assertThat(elapsed).isLessThan(Duration.ofSeconds(20))
+            );
         }
         assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsBefore);
     }
@@ -343,12 +359,14 @@ class StartupLockTest {
             waiter.interrupt();
             waiter.join(10_000);
 
-            assertThat(waiter.isAlive()).isFalse();
-            assertThat(thrown.get())
-                    .isInstanceOf(InterruptedException.class)
-                    .hasMessageContaining("Interrupted while acquiring startup lock " + key)
-                    .hasCauseInstanceOf(Exception.class);
-            assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsWithHolder);
+            assertAll(
+                    () -> assertThat(waiter.isAlive()).isFalse(),
+                    () -> assertThat(thrown.get())
+                            .isInstanceOf(InterruptedException.class)
+                            .hasMessageContaining("Interrupted while acquiring startup lock " + key)
+                            .hasCauseInstanceOf(Exception.class),
+                    () -> assertThat(lockClientThreadCount()).isLessThanOrEqualTo(threadsWithHolder)
+            );
         } finally {
             holder.release();
         }

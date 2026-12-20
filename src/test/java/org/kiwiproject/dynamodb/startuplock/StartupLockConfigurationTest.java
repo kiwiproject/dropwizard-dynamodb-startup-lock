@@ -3,6 +3,7 @@ package org.kiwiproject.dynamodb.startuplock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.util.Duration;
@@ -18,31 +19,38 @@ class StartupLockConfigurationTest {
         assumeThisHostHasARealAddress();
         var config = StartupLockConfiguration.ofTable("locks");
 
-        assertThat(config.tableName()).isEqualTo("locks");
-        assertThat(config.lockKey()).isNull();
-        assertThat(config.maxWait()).isEqualTo(Duration.minutes(5));
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.resolveLockKey()).startsWith("kiwi-startup-lock-").hasSizeGreaterThan("kiwi-startup-lock-".length());
+        assertAll(
+                () -> assertThat(config.tableName()).isEqualTo("locks"),
+                () -> assertThat(config.lockKey()).isNull(),
+                () -> assertThat(config.maxWait()).isEqualTo(Duration.minutes(5)),
+                () -> assertThat(config.enabled()).isTrue(),
+                () -> assertThat(config.resolveLockKey()).startsWith("kiwi-startup-lock-")
+                        .hasSizeGreaterThan("kiwi-startup-lock-".length())
+        );
     }
 
     @Test
     void ofDefaults_hasNoTable_andTheDefaultForEverythingElse() {
         var config = StartupLockConfiguration.ofDefaults();
 
-        assertThat(config.tableName()).isNull();
-        assertThat(config.hasTableName()).isFalse();
-        assertThat(config.lockKey()).isNull();
-        assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT);
-        assertThat(config.enabled()).isTrue();
+        assertAll(
+                () -> assertThat(config.tableName()).isNull(),
+                () -> assertThat(config.hasTableName()).isFalse(),
+                () -> assertThat(config.lockKey()).isNull(),
+                () -> assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT),
+                () -> assertThat(config.enabled()).isTrue()
+        );
     }
 
     @Test
     void ofDefaults_getsATable_fromWithTableNameIfMissing() {
         var config = StartupLockConfiguration.ofDefaults().withTableNameIfMissing("default-table");
 
-        assertThat(config.tableName()).isEqualTo("default-table");
-        assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT);
-        assertThat(config.enabled()).isTrue();
+        assertAll(
+                () -> assertThat(config.tableName()).isEqualTo("default-table"),
+                () -> assertThat(config.maxWait()).isEqualTo(StartupLockConfiguration.DEFAULT_MAX_WAIT),
+                () -> assertThat(config.enabled()).isTrue()
+        );
     }
 
     @Test
@@ -111,8 +119,10 @@ class StartupLockConfigurationTest {
     void disabled_needsNoTable() {
         var config = StartupLockConfiguration.disabled();
 
-        assertThat(config.enabled()).isFalse();
-        assertThat(config.tableName()).isNull();
+        assertAll(
+                () -> assertThat(config.enabled()).isFalse(),
+                () -> assertThat(config.tableName()).isNull()
+        );
     }
 
     @Test
@@ -120,20 +130,27 @@ class StartupLockConfigurationTest {
         var config = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory())
                 .readValue("maxWait: 10 seconds", StartupLockConfiguration.class);
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.hasTableName()).isFalse();
+        assertAll(
+                () -> assertThat(config.enabled()).isTrue(),
+                () -> assertThat(config.hasTableName()).isFalse()
+        );
 
         var withDefault = config.withTableNameIfMissing("locks-dev");
-        assertThat(withDefault.tableName()).isEqualTo("locks-dev");
-        assertThat(withDefault.maxWait()).isEqualTo(Duration.seconds(10));
+        assertAll(
+                () -> assertThat(withDefault.tableName()).isEqualTo("locks-dev"),
+                () -> assertThat(withDefault.maxWait()).isEqualTo(Duration.seconds(10))
+        );
     }
 
     @Test
     void withTableNameIfMissing_fillsNullAndBlank_butKeepsAnExistingTable() {
-        assertThat(StartupLockConfiguration.ofDefaults().withTableNameIfMissing("default").tableName())
-                .isEqualTo("default");
-        assertThat(new StartupLockConfiguration(" ", null, null, null).withTableNameIfMissing("default").tableName())
-                .isEqualTo("default");
+        assertAll(
+                () -> assertThat(StartupLockConfiguration.ofDefaults().withTableNameIfMissing("default").tableName())
+                        .isEqualTo("default"),
+                () -> assertThat(new StartupLockConfiguration(" ", null, null, null)
+                        .withTableNameIfMissing("default").tableName())
+                        .isEqualTo("default")
+        );
 
         var configured = StartupLockConfiguration.ofTable("configured");
         assertThat(configured.withTableNameIfMissing("default")).isSameAs(configured);
