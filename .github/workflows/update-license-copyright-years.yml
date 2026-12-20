@@ -1,0 +1,23 @@
+name: Update copyright year(s) in license file
+
+on:
+  schedule:
+    - cron: '0 3 1 1 *' # 03:00 AM on January 1
+  workflow_dispatch:
+    # no inputs needed here
+
+jobs:
+  update-license-year:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push the branch with the updated license
+      pull-requests: write   # open the pull request
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          fetch-depth: 0
+      - uses: FantasticFiasco/action-update-license-year@f180e962fa988db222d8f03ef4636750312d1b3d  # v3.0.4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          path: LICENSE.txt
+          labels: documentation
