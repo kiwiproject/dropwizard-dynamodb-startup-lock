@@ -23,7 +23,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * <pre>{@code
  * bootstrap.addBundle(new StartupLockBundle<>(
  *         MyConfiguration::getStartupLock,
- *         config -> "my-service-1.2.3-" + config.getPort()));
+ *         config -> "my-service-1.2.3-pid" + ProcessHandle.current().pid()));
  * }</pre>
  * <p>
  * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
@@ -50,8 +50,10 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
      * seconds per call), so an unreachable DynamoDB delays startup by about 5 seconds and not minutes.
      *
      * @param configurationProvider gets the lock configuration from the application's configuration
-     * @param ownerNameProvider     gets the owner name recorded in the lock row, which should identify the service,
-     *                              its version, and its port, so that it is clear who holds the lock
+     * @param ownerNameProvider     gets the owner name recorded in the lock row, which should identify the service
+     *                              and its version, plus the process id to tell instances apart, so that it is clear
+     *                              who holds the lock. It cannot include a dynamically assigned port, since the
+     *                              port is chosen after the lock is taken
      */
     public StartupLockBundle(Function<C, StartupLockConfiguration> configurationProvider,
                              Function<C, String> ownerNameProvider) {

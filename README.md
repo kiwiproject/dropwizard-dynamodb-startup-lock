@@ -26,8 +26,9 @@ on the same host at the same time do not choose the same ports.
   verbatim, so keep it per host and not per service if it is meant to prevent port collisions.
   `StartupLockConfiguration.lockKeyForHost(host)` builds a key that follows the default `kiwi-startup-lock-<ip address>`
   convention.
-- The owner name (you provide it; use service name, version, and port) is stored in the lock row so you can see who
-  holds the lock.
+- The owner name (you provide it) is stored in the lock row so you can see who holds the lock. The port cannot be part
+  of it when ports are assigned dynamically, because they are chosen after the lock is taken. Use the service name
+  and version, plus the process id to tell apart two instances of the same service on a host.
 - The lock is acquired when the bundle runs, so add the bundle **first** and choose no ports before then.
 - It is released once the Jetty server has started (application and admin connectors are bound). If startup fails
   after the lock was taken, it is released when the application stops.
@@ -70,7 +71,7 @@ public void initialize(Bootstrap<MyConfiguration> bootstrap) {
     // Add it first, so the lock is taken before other bundles do startup work
     bootstrap.addBundle(new StartupLockBundle<>(
             MyConfiguration::getStartupLock,
-            config -> "my-service-1.2.3-" + config.getPort()));   // owner name: service, version, port
+            config -> "my-service-1.2.3-pid" + ProcessHandle.current().pid()));   // service, version, process id
 }
 ```
 
