@@ -16,7 +16,8 @@ on the same host at the same time do not choose the same ports.
 
 > **The lock is advisory.** It fails open: if the lock cannot be acquired in time, or DynamoDB is unreachable or
 > returns an error, a warning is logged and the service starts *without* the lock. It reduces port-collision races but
-> does not guarantee they cannot happen. It must never be the reason a service cannot start.
+> does not guarantee they cannot happen. Apart from thread interruption, the one thing that stops startup is a
+> configuration mistake: the lock is enabled and no table name is configured.
 
 ## How it works
 
@@ -53,8 +54,19 @@ private StartupLockConfiguration startupLock;   // plus getter/setter
 ```
 
 `@NotNull` matters: the bundle needs the configuration, and a missing one would otherwise fail startup with a
-`NullPointerException` instead of a clear configuration error. `StartupLockConfiguration` validates itself when it is
-created, so a missing `tableName` (when enabled) or a blank `lockKey` is also reported as a configuration error.
+`NullPointerException` instead of a clear configuration error. A blank `lockKey` is rejected when the YAML is parsed.
+
+The table name can also be left out of the YAML if the application supplies a default, which is how a shared base
+application can avoid repeating it in every service's YAML while still letting a service override other settings:
+
+```java
+bootstrap.addBundle(new StartupLockBundle<>(
+        config -> config.getStartupLock().withTableNameIfMissing("service-leader-locks"),
+        config -> "my-service-1.2.3-pid" + ProcessHandle.current().pid()));
+```
+
+If the lock is enabled and there is still no table name, startup fails with an error naming the setting. This is
+checked before anything else happens, so no ports have been chosen and DynamoDB has not been contacted.
 
 ```yaml
 startupLock:
@@ -103,6 +115,7 @@ so keep `maxWait` comfortably longer than that.
 | Lock still held by another owner after `maxWait` | Warning naming the holder; starts without the lock |
 | DynamoDB unreachable, table missing, access denied | Warning with the cause; starts without the lock |
 | This machine's IP address cannot be determined (and no `lockKey` is set) | Warning; starts without the lock |
+| The lock is enabled and no `tableName` is configured (after any default) | Startup fails with an error: this is a configuration mistake, not a runtime problem |
 | Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates, so startup stops (shutdown was requested) |
 
 Service failures are not retried until `maxWait`; they are reported as soon as the failing call returns. With the default

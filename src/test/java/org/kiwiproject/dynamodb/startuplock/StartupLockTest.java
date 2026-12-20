@@ -148,15 +148,15 @@ class StartupLockTest {
         var otherHostKey = "startup-host-b-" + UUID.randomUUID();
 
         var serviceOne = acquired(StartupLock.acquire(
-                dynamoDb, table, sameHostKey, "service-one-1.0-8080", Duration.ofSeconds(5), FAST));
+                dynamoDb, table, sameHostKey, "service-one-1.0-pid1", Duration.ofSeconds(5), FAST));
         StartupLock otherHost = null;
         try {
             var serviceTwo = StartupLock.acquire(
-                    dynamoDb, table, sameHostKey, "service-two-2.0-8081", Duration.ofMillis(500), FAST);
+                    dynamoDb, table, sameHostKey, "service-two-2.0-pid2", Duration.ofMillis(500), FAST);
             assertThat(serviceTwo).isInstanceOf(AcquireResult.TimedOut.class);
 
             otherHost = acquired(StartupLock.acquire(
-                    dynamoDb, table, otherHostKey, "service-two-2.0-8081", Duration.ofMillis(500), FAST));
+                    dynamoDb, table, otherHostKey, "service-two-2.0-pid2", Duration.ofMillis(500), FAST));
         } finally {
             serviceOne.release();
             if (otherHost != null) {

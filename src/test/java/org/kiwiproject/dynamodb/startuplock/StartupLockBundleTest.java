@@ -68,7 +68,11 @@ class StartupLockBundleTest {
                 }
             });
             bootstrap.addBundle(new StartupLockBundle<>(
-                    config -> config.startupLock, config -> "test-service-1.0-8080", clientFactory()));
+                    this::lockConfig, config -> "test-service-1.0-pid1234", clientFactory()));
+        }
+
+        StartupLockConfiguration lockConfig(TestConfig config) {
+            return config.startupLock;
         }
 
         DynamoDbClientFactory clientFactory() {
@@ -82,7 +86,7 @@ class StartupLockBundleTest {
                 public void start() {
                     try {
                         LOCK_HELD_DURING_START.set(DynamoDbLocalSupport.lockRowExists(
-                                observer, configuration.startupLock.tableName(), configuration.startupLock.resolveLockKey()));
+                                observer, lockConfig(configuration).tableName(), lockConfig(configuration).resolveLockKey()));
                     } catch (RuntimeException e) {
                         LOCK_HELD_DURING_START.set(false); // e.g. the table does not exist
                     }
@@ -121,6 +125,14 @@ class StartupLockBundleTest {
         @Override
         public DynamoDbClient get() {
             return delegate.get();
+        }
+    }
+
+    /** Like core-service would: the table name is supplied as a default, so the YAML does not need it. */
+    public static class DefaultTableApp extends TestApp {
+        @Override
+        StartupLockConfiguration lockConfig(TestConfig config) {
+            return config.startupLock.withTableNameIfMissing(table);
         }
     }
 
@@ -210,7 +222,7 @@ class StartupLockBundleTest {
             assertThat(app.getLocalPort()).isPositive();
             assertThat(warned()).isTrue();
             assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
-                    .anyMatch(m -> m.contains("other-service-9.9-9090") && m.contains("test-service-1.0-8080"));
+                    .anyMatch(m -> m.contains("other-service-9.9-9090") && m.contains("test-service-1.0-pid1234"));
             // not ours to release: the other owner still holds it
             assertThat(lockRowExists()).isTrue();
         } finally {
@@ -260,6 +272,33 @@ class StartupLockBundleTest {
             assertThat(app.getLocalPort()).isPositive();
             assertThat(LOCK_HELD_DURING_START).isFalse();
             assertThat(warned()).isFalse();
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void whenEnabledWithNoTable_startupFailsWithAClearError_andNoClientIsBuilt() {
+        // Only maxWait is configured, and this app does not supply a default table
+        var app = new DropwizardTestSupport<>(NoClientApp.class, CONFIG,
+                ConfigOverride.config("startupLock.maxWait", "1 second"));
+        try {
+            assertThatThrownBy(app::before).hasStackTraceContaining("no tableName is configured");
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void tableNameSuppliedAsADefault_isUsed_whenTheYamlOmitsIt() throws Exception {
+        var app = new DropwizardTestSupport<>(DefaultTableApp.class, CONFIG,
+                ConfigOverride.config("startupLock.lockKey", LOCK_KEY),
+                ConfigOverride.config("startupLock.maxWait", "30 seconds"));
+        app.before();
+        try {
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(LOCK_HELD_DURING_START).isTrue();
+            await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
         } finally {
             app.after();
         }

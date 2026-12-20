@@ -13,6 +13,10 @@ import org.jspecify.annotations.Nullable;
  *   maxWait: 5 minutes
  * </pre>
  * <p>
+ * The table name can be left out of the YAML if the application supplies a default with
+ * {@link #withTableNameIfMissing(String)}. If the lock is enabled and there is still no table name, the bundle fails
+ * startup with a clear error, because that is a configuration mistake and not something that went wrong at runtime.
+ * <p>
  * Services that do not need the lock, such as those with static ports, can turn it off, in which case no table is
  * needed and DynamoDB is never contacted:
  * <pre>
@@ -25,8 +29,8 @@ import org.jspecify.annotations.Nullable;
  * replaces. Setting {@code lockKey} overrides that, for example to isolate functional tests in a shared table. The
  * key is then used verbatim, so keep it per host (and not per service) if it is meant to prevent port collisions.
  *
- * @param tableName the existing DynamoDB table (String partition key named "key", no sort key); required unless
- *                  {@code enabled} is false
+ * @param tableName the existing DynamoDB table (String partition key named "key", no sort key); required when
+ *                  {@code enabled} is true, but it may be supplied by the application as a default
  * @param lockKey   overrides the whole lock key; optional, defaults to {@code kiwi-startup-lock-<ip address>}
  * @param maxWait   the longest to wait for the lock before starting without it; optional, defaults to 5 minutes
  * @param enabled   false to not take the lock at all; optional, defaults to true
@@ -45,9 +49,6 @@ public record StartupLockConfiguration(@Nullable String tableName,
         if (enabled == null) {
             enabled = true;
         }
-        if (enabled && (tableName == null || tableName.isBlank())) {
-            throw new IllegalArgumentException("tableName must not be blank when the startup lock is enabled");
-        }
         if (lockKey != null && lockKey.isBlank()) {
             throw new IllegalArgumentException("lockKey must not be blank when specified");
         }
@@ -58,12 +59,35 @@ public record StartupLockConfiguration(@Nullable String tableName,
 
     /** Use the default lock key and maximum wait. */
     public static StartupLockConfiguration ofTable(String tableName) {
+        requireNotBlank(tableName, "tableName");
         return new StartupLockConfiguration(tableName, null, null, null);
     }
 
     /** Do not take the startup lock. No table is needed and DynamoDB is never contacted. */
     public static StartupLockConfiguration disabled() {
         return new StartupLockConfiguration(null, null, null, false);
+    }
+
+    /**
+     * Returns this configuration if it has a table name, otherwise a copy with the given one as the default. Use it so
+     * services do not have to repeat the table name in their YAML, while still being able to override other settings.
+     *
+     * @param defaultTableName the table name to use when none is configured
+     * @throws IllegalArgumentException if defaultTableName is blank
+     */
+    public StartupLockConfiguration withTableNameIfMissing(String defaultTableName) {
+        requireNotBlank(defaultTableName, "defaultTableName");
+        return hasTableName() ? this : new StartupLockConfiguration(defaultTableName, lockKey, maxWait, enabled);
+    }
+
+    boolean hasTableName() {
+        return tableName != null && !tableName.isBlank();
+    }
+
+    private static void requireNotBlank(String value, String name) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
     }
 
     /**

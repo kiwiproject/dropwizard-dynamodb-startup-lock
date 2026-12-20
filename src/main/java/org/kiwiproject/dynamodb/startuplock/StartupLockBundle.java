@@ -28,7 +28,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * <p>
  * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
  * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
- * port-collision races; it does not guarantee they cannot happen. Only thread interruption stops startup.
+ * port-collision races; it does not guarantee they cannot happen. Startup is stopped only by thread interruption, or
+ * by a lock that is enabled with no table name configured (a configuration mistake).
  * <p>
  * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock. The bundle must be
  * added in {@code initialize()}, before the configuration is available, so a service that does not need the lock
@@ -91,6 +92,13 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
         if (!lockConfig.enabled()) {
             LOG.info("Startup lock is disabled; starting without it");
             return;
+        }
+        if (!lockConfig.hasTableName()) {
+            // A missing setting is a configuration mistake, not something that went wrong at runtime, so it is not
+            // failed open: otherwise the lock would silently be off and port collisions would return unexplained.
+            throw new IllegalStateException("The startup lock is enabled but no tableName is configured. Set"
+                    + " startupLock.tableName, supply a default with StartupLockConfiguration.withTableNameIfMissing,"
+                    + " or set startupLock.enabled to false.");
         }
 
         var ownerName = ownerNameProvider.apply(configuration);

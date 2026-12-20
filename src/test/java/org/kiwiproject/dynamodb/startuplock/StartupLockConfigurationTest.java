@@ -62,11 +62,41 @@ class StartupLockConfigurationTest {
     }
 
     @Test
-    void enabledByDefault_requiresATable() {
+    void tableNameCanBeLeftOutAtParseTime_andDefaultedLater() throws Exception {
+        var config = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory())
+                .readValue("maxWait: 10 seconds", StartupLockConfiguration.class);
+
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.hasTableName()).isFalse();
+
+        var withDefault = config.withTableNameIfMissing("locks-dev");
+        assertThat(withDefault.tableName()).isEqualTo("locks-dev");
+        assertThat(withDefault.maxWait()).isEqualTo(Duration.seconds(10));
+    }
+
+    @Test
+    void withTableNameIfMissing_fillsNullAndBlank_butKeepsAnExistingTable() {
+        assertThat(new StartupLockConfiguration(null, null, null, null).withTableNameIfMissing("default").tableName())
+                .isEqualTo("default");
+        assertThat(new StartupLockConfiguration(" ", null, null, null).withTableNameIfMissing("default").tableName())
+                .isEqualTo("default");
+
+        var configured = StartupLockConfiguration.ofTable("configured");
+        assertThat(configured.withTableNameIfMissing("default")).isSameAs(configured);
+    }
+
+    @Test
+    void withTableNameIfMissing_keepsTheOtherSettings() {
+        var config = new StartupLockConfiguration(null, "my-key", Duration.seconds(7), false)
+                .withTableNameIfMissing("default");
+
+        assertThat(config).isEqualTo(new StartupLockConfiguration("default", "my-key", Duration.seconds(7), false));
+    }
+
+    @Test
+    void withTableNameIfMissing_rejectsABlankDefault() {
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> new StartupLockConfiguration(null, null, null, null));
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> new StartupLockConfiguration(null, null, null, true));
+                .isThrownBy(() -> StartupLockConfiguration.disabled().withTableNameIfMissing(" "));
     }
 
     @Test
@@ -75,16 +105,6 @@ class StartupLockConfigurationTest {
                 .readValue("enabled: false", StartupLockConfiguration.class);
 
         assertThat(config.enabled()).isFalse();
-    }
-
-    @Test
-    void yamlWithoutATableWhenEnabled_isReportedAsAJsonMappingError() {
-        var mapper = Jackson.newObjectMapper(new com.fasterxml.jackson.dataformat.yaml.YAMLFactory());
-
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () -> mapper.readValue("maxWait: 10 seconds", StartupLockConfiguration.class))
-                .isInstanceOf(com.fasterxml.jackson.databind.JsonMappingException.class)
-                .hasMessageContaining("tableName must not be blank");
     }
 
     @Test
