@@ -3,12 +3,13 @@ package org.kiwiproject.dynamodb.startuplock;
 import static java.util.Objects.isNull;
 import static java.util.Objects.nonNull;
 import static java.util.Objects.requireNonNull;
+import static org.kiwiproject.dropwizard.lifecycle.KiwiDropwizardLifecycles.manageOnlyStop;
+import static org.kiwiproject.io.KiwiIO.closeQuietly;
 
 import com.amazonaws.services.dynamodbv2.model.LockTableDoesNotExistException;
 import io.dropwizard.core.Configuration;
 import io.dropwizard.core.ConfiguredBundle;
 import io.dropwizard.core.setup.Environment;
-import io.dropwizard.lifecycle.Managed;
 import lombok.extern.slf4j.Slf4j;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
@@ -164,23 +165,13 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
     private static void manageLock(Environment environment, DynamoDbClient dynamoDb, StartupLock lock) {
         // Registered before the lock's own Managed. Dropwizard stops managed objects in reverse registration
         // order, so the lock is released first and the client closed after it.
-        environment.lifecycle().manage(new Managed() {
-            @Override
-            public void stop() {
-                dynamoDb.close();
-            }
-        });
+        manageOnlyStop(environment.lifecycle(), dynamoDb::close);
 
         // Normal path: the server has started, so its ports are bound
         environment.lifecycle().addServerLifecycleListener(server -> lock.release());
 
         // Failed startup: the server never started, so release when the application stops
-        environment.lifecycle().manage(new Managed() {
-            @Override
-            public void stop() {
-                lock.release();
-            }
-        });
+        manageOnlyStop(environment.lifecycle(), lock::release);
     }
 
     private static void logNotAcquired(String ownerName,
@@ -230,15 +221,5 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
                 || "AccessDeniedException".equals(errorCode)
                 || "UnrecognizedClientException".equals(errorCode)
                 || "ValidationException".equals(errorCode);  // e.g. the table's key schema is not what we need
-    }
-
-    private static void closeQuietly(DynamoDbClient dynamoDb) {
-        if (nonNull(dynamoDb)) {
-            try {
-                dynamoDb.close();
-            } catch (RuntimeException e) {
-                LOG.debug("Error closing DynamoDbClient", e);
-            }
-        }
     }
 }

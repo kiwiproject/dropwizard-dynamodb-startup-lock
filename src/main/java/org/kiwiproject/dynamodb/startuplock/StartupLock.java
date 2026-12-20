@@ -10,10 +10,10 @@ import com.amazonaws.services.dynamodbv2.GetLockOptions;
 import com.amazonaws.services.dynamodbv2.LockItem;
 import com.amazonaws.services.dynamodbv2.model.LockCurrentlyUnavailableException;
 import lombok.extern.slf4j.Slf4j;
+import org.kiwiproject.io.KiwiIO;
 import software.amazon.awssdk.core.exception.AbortedException;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -97,7 +97,7 @@ public final class StartupLock {
             // Not try-with-resources: when the lock is acquired, the lock client is handed to the StartupLock, which
             // closes it on release. It is closed here only when we are not handing it over.
             if (nonNull(lockClient) && !(result instanceof AcquireResult.Acquired)) {
-                closeQuietly(lockClient);
+                KiwiIO.closeQuietly(lockClient);
             }
         }
     }
@@ -202,16 +202,7 @@ public final class StartupLock {
         } catch (RuntimeException e) {
             LOG.warn("Could not release startup lock {}; it will expire when its lease runs out", lockKey, e);
         } finally {
-            closeQuietly(lockClient);
-        }
-    }
-
-    private static void closeQuietly(AmazonDynamoDBLockClient client) {
-        try {
-            // Releases any lock still held and stops the heartbeat thread. Does NOT close the DynamoDbClient.
-            client.close();
-        } catch (IOException | RuntimeException e) {
-            LOG.warn("Error closing startup lock client", e);
+            KiwiIO.closeQuietly(lockClient);
         }
     }
 }

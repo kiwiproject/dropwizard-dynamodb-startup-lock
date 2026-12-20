@@ -30,6 +30,7 @@
     <properties>
 
         <!-- Versions for required dependencies -->
+        <kiwi.version>5.5.0</kiwi.version>
         <kiwi-bom.version>3.3.7</kiwi-bom.version>
         <aws-sdk.version>2.59.16</aws-sdk.version>
         <dynamodb-lock-client.version>1.5.0</dynamodb-lock-client.version>
@@ -50,6 +51,12 @@
                 <version>${kiwi-bom.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>org.kiwiproject</groupId>
+                <artifactId>kiwi</artifactId>
+                <version>${kiwi.version}</version>
             </dependency>
 
             <dependency>
@@ -107,6 +114,11 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>dynamodb</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.kiwiproject</groupId>
+            <artifactId>kiwi</artifactId>
         </dependency>
 
         <!-- Classes used directly by this library's code are declared, even when another dependency brings them in -->
