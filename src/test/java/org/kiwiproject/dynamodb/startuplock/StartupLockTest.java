@@ -5,16 +5,26 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 @Timeout(60)
@@ -41,6 +51,39 @@ class StartupLockTest {
     @AfterAll
     static void tearDown() {
         dynamoDb.close();
+    }
+
+    private ListAppender<ILoggingEvent> logs;
+    private Logger lockLogger;
+
+    @BeforeEach
+    void attachLogAppender() {
+        logs = new ListAppender<>();
+        logs.start();
+        lockLogger = (Logger) LoggerFactory.getLogger(StartupLock.class);
+        lockLogger.addAppender(logs);
+    }
+
+    @AfterEach
+    void detachLogAppender() {
+        lockLogger.detachAppender(logs);
+    }
+
+    /** Counts GetItem calls, which is what polling a held lock costs. */
+    private static DynamoDbClient countingGetItems(DynamoDbClient delegate, AtomicInteger getItemCalls) {
+        return (DynamoDbClient) Proxy.newProxyInstance(
+                DynamoDbClient.class.getClassLoader(),
+                new Class<?>[]{DynamoDbClient.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getItem")) {
+                        getItemCalls.incrementAndGet();
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
     }
 
     private static String newKey() {
@@ -103,6 +146,45 @@ class StartupLockTest {
             assertThat(elapsed).isLessThan(Duration.ofSeconds(2));
         } finally {
             holder.release();
+        }
+    }
+
+    @Test
+    void acquire_whileHeld_pollsOncePerInterval_andDoesNotFloodDynamoDb() throws InterruptedException {
+        var key = newKey();
+        var holder = acquired(StartupLock.acquire(dynamoDb, table, key, "holder", Duration.ofSeconds(5), FAST));
+        var getItemCalls = new AtomicInteger();
+        try {
+            // 1 second of waiting with a 100ms poll interval should be on the order of 10 checks
+            var result = StartupLock.acquire(
+                    countingGetItems(dynamoDb, getItemCalls), table, key, "waiter", Duration.ofSeconds(1), FAST);
+
+            assertThat(result).isInstanceOf(AcquireResult.TimedOut.class);
+            // Without a pause between polls this was thousands of calls a second
+            assertThat(getItemCalls.get()).isBetween(5, 40);
+        } finally {
+            holder.release();
+        }
+    }
+
+    @Test
+    void release_warnsWhenTheLockWasTakenOver() throws InterruptedException {
+        var key = newKey();
+        var deadHolder = acquired(
+                StartupLock.acquire(dynamoDb, table, key, "dead-holder", Duration.ofSeconds(5), NO_HEARTBEAT));
+        var newOwner = acquired(StartupLock.acquire(dynamoDb, table, key, "new-owner", Duration.ofSeconds(15), FAST));
+        try {
+            logs.list.clear();
+
+            deadHolder.release();
+
+            assertThat(logs.list).anyMatch(e -> e.getLevel() == Level.WARN
+                    && e.getFormattedMessage().contains("no longer held"));
+            assertThat(logs.list).noneMatch(e -> e.getFormattedMessage().startsWith("Released startup lock"));
+            // and it must not have deleted the new owner's row
+            assertThat(DynamoDbLocalSupport.lockRowExists(dynamoDb, table, key)).isTrue();
+        } finally {
+            newOwner.release();
         }
     }
 

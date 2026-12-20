@@ -32,8 +32,10 @@ import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
  * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
  * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
  * port-collision races; it does not guarantee they cannot happen. Startup is stopped only by thread interruption, or
- * by a lock that is enabled with no table name configured (a configuration mistake). A table that does not exist, or
- * access being denied, also fails open but is logged at ERROR, since it is almost certainly a configuration problem.
+ * by a lock that is enabled with no table name configured or a blank owner name (mistakes in the application). A
+ * table that does not exist, access being denied, a wrong key schema, a client that cannot be created (for example no region or
+ * credentials), or an IP address that cannot be determined also fail open but are logged at ERROR, since they are
+ * almost certainly configuration problems.
  * <p>
  * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock. The bundle must be
  * added in {@code initialize()}, before the configuration is available, so a service that does not need the lock
@@ -106,12 +108,36 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
         }
 
         var ownerName = ownerNameProvider.apply(configuration);
+        if (ownerName == null || ownerName.isBlank()) {
+            // Like a missing table name, a blank owner name is a mistake in the application's code or configuration
+            throw new IllegalStateException("The startup lock owner name must not be blank. Provide the service"
+                    + " name, version, and process id (the port is not known yet when ports are assigned dynamically).");
+        }
 
-        DynamoDbClient dynamoDb = null;
+        String lockKey;
         try {
-            var lockKey = lockConfig.resolveLockKey();
-            dynamoDb = dynamoDbClientFactory.get();
+            lockKey = lockConfig.resolveLockKey();
+        } catch (IllegalStateException e) {
+            LOG.error("Cannot determine the startup lock key for {}; set startupLock.lockKey. Continuing startup"
+                    + " without it", ownerName, e);
+            return;
+        }
 
+        DynamoDbClient dynamoDb;
+        try {
+            dynamoDb = dynamoDbClientFactory.get();
+        } catch (RuntimeException e) {
+            LOG.error("The startup lock {} is NOT working for {}: could not create the DynamoDbClient, which is almost"
+                            + " certainly a configuration problem (check the AWS region and credentials); continuing"
+                            + " startup without it",
+                    lockKey, ownerName, e);
+            return;
+        }
+        if (dynamoDb == null) {
+            throw new IllegalStateException("The DynamoDbClient factory returned null");
+        }
+
+        try {
             var result = StartupLock.acquire(dynamoDb, lockConfig.tableName(), lockKey, ownerName,
                     lockConfig.maxWait().toJavaDuration());
 
@@ -126,7 +152,7 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
             closeQuietly(dynamoDb);
             throw e;
         } catch (RuntimeException e) {
-            LOG.warn("Could not acquire startup lock (owner: {}); continuing startup without it", ownerName, e);
+            LOG.warn("Could not acquire startup lock {} for {}; continuing startup without it", lockKey, ownerName, e);
         }
 
         // Only reached when no lock is held, so nothing needs the client any more
@@ -165,12 +191,15 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
         } else if (result instanceof AcquireResult.Failed failed) {
             if (isLikelyMisconfiguration(failed.cause())) {
                 // Still fails open, but loudly: the lock is silently off until someone fixes the configuration
-                LOG.error("The startup lock {} is NOT working for {}: table {} does not exist or access to it is"
-                                + " denied, which is almost certainly a configuration problem (check the table name"
-                                + " and IAM permissions); continuing startup without it",
+                LOG.error("The startup lock {} is NOT working for {}: table {} does not exist, access to it is denied,"
+                                + " or it is not set up as expected (it needs a String partition key named 'key' and no"
+                                + " sort key). This is almost certainly a configuration problem (check the table name,"
+                                + " its key schema, and IAM permissions); continuing startup without it",
                         lockKey, ownerName, lockConfig.tableName(), failed.cause());
             } else {
-                LOG.warn("Could not acquire startup lock {} for {} because the lock service failed; continuing startup without it",
+                LOG.warn("Could not acquire startup lock {} for {} because the lock service failed; continuing startup"
+                                + " without it. If the cause below has no details, the underlying error is logged by"
+                                + " the lock client's own logger (com.amazonaws.services.dynamodbv2.AmazonDynamoDBLockClient)",
                         lockKey, ownerName, failed.cause());
             }
         }
@@ -178,25 +207,27 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
 
     /**
      * Whether DynamoDB gave a definite answer that points at configuration and not at an outage: the table does not
-     * exist, or access to it is denied. Unreachable endpoints, timeouts, and throttling are not included.
+     * exist, access to it is denied, or the request is invalid for the table (for example its key schema is wrong).
+     * Unreachable endpoints, timeouts, and throttling are not included.
      */
     static boolean isLikelyMisconfiguration(Throwable failure) {
         for (var t = failure; t != null; t = t.getCause()) {
             if (t instanceof ResourceNotFoundException || t instanceof LockTableDoesNotExistException) {
                 return true;
             }
-            if (t instanceof AwsServiceException serviceException && isAccessDenied(serviceException)) {
+            if (t instanceof AwsServiceException serviceException && isConfigurationError(serviceException)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isAccessDenied(AwsServiceException e) {
+    private static boolean isConfigurationError(AwsServiceException e) {
         var errorCode = e.awsErrorDetails() == null ? null : e.awsErrorDetails().errorCode();
         return e.statusCode() == 403
                 || "AccessDeniedException".equals(errorCode)
-                || "UnrecognizedClientException".equals(errorCode);
+                || "UnrecognizedClientException".equals(errorCode)
+                || "ValidationException".equals(errorCode);  // e.g. the table's key schema is not what we need
     }
 
     private static void closeQuietly(DynamoDbClient dynamoDb) {

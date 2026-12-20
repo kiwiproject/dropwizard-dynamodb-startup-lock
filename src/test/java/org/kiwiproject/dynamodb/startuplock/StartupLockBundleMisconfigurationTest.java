@@ -31,6 +31,11 @@ class StartupLockBundleMisconfigurationTest {
     }
 
     @Test
+    void validationError_suchAsAWrongKeySchema_isLikelyMisconfiguration() {
+        assertThat(StartupLockBundle.isLikelyMisconfiguration(serviceException(400, "ValidationException"))).isTrue();
+    }
+
+    @Test
     void aCauseInTheChain_isFound() {
         var wrapped = new IllegalStateException("outer", ResourceNotFoundException.builder().message("x").build());
 

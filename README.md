@@ -16,13 +16,15 @@ on the same host at the same time do not choose the same ports.
 
 > **The lock is advisory.** It fails open: if the lock cannot be acquired in time, or DynamoDB is unreachable or
 > returns an error, a warning is logged and the service starts *without* the lock. It reduces port-collision races but
-> does not guarantee they cannot happen. Apart from thread interruption, the one thing that stops startup is a
-> configuration mistake: the lock is enabled and no table name is configured.
+> does not guarantee they cannot happen. Apart from thread interruption, the only things that stop startup are
+> mistakes in the application's own setup: the lock is enabled with no table name, or the owner name is blank.
 
 ## How it works
 
-- By default the lock key is `kiwi-startup-lock-<ip address>` (from `InetAddress.getLocalHost()`, as in the ZooKeeper lock this
-  replaces), so all services on a host compete for the same lock. You can set
+- By default the lock key is `kiwi-startup-lock-<ip address>` (from `InetAddress.getLocalHost()`, as in the ZooKeeper
+  lock this replaces), so all services on a host compete for the same lock. If the address is a loopback or wildcard
+  address (some hosts map their own name to `127.0.0.1` or `127.0.1.1`), it is not unique per host, so no key is made:
+  an error is logged, and the service starts without the lock until you set `lockKey`. You can set
   `lockKey` to override it (for example to isolate functional tests in a real AWS environment); it is then used
   verbatim, so keep it per host and not per service if it is meant to prevent port collisions.
   `StartupLockConfiguration.lockKeyForHost(host)` builds a key that follows the default `kiwi-startup-lock-<ip address>`
@@ -103,24 +105,25 @@ credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle 
 ### Waiting and `maxWait`
 
 After a multi-service deploy, the last service on a host waits for all the others, so the default `maxWait` is
-5 minutes. `maxWait` is the **total** time to wait, measured from the start of acquiring (it can overshoot by up to about
-a second, the polling interval). (The underlying AWS Labs lock
-client would add the holder's lease on top of its own wait, and would keep retrying network failures for the whole
-wait, so this library does its own polling.) A holder that died is only taken over after its lease expires (about 30s),
-so keep `maxWait` comfortably longer than that.
+5 minutes. `maxWait` is the **total** time to wait, measured from the start of acquiring. While the lock is held by
+another owner, this library checks once per second, so waiting services do not flood the table. (The underlying AWS
+Labs lock client would add the holder's lease on top of its own wait, would keep retrying network failures for the
+whole wait, and does not pause between checks when told not to block, so this library does its own polling.) A holder
+that died is only taken over after its lease expires (about 30s), so keep `maxWait` comfortably longer than that.
 
 ### Failure behavior and timing
 
 | Situation | Result |
 |---|---|
 | Lock still held by another owner after `maxWait` | Warning naming the holder; starts without the lock |
-| The table does not exist in DynamoDB, or access to it is denied | **ERROR** with the cause, saying this is almost certainly a configuration problem; starts without the lock |
+| The table does not exist, access to it is denied, or its key schema is wrong (it needs a String partition key named `key` and no sort key) | **ERROR** with the cause, saying this is almost certainly a configuration problem; starts without the lock |
+| The `DynamoDbClient` cannot be created (for example no AWS region is configured) | **ERROR**; starts without the lock |
 | DynamoDB unreachable, timeouts, throttling, other service errors | Warning with the cause; starts without the lock |
-| This machine's IP address cannot be determined (and no `lockKey` is set) | Warning; starts without the lock |
-| The lock is enabled and no `tableName` is configured (after any default) | Startup fails with an error: this is a configuration mistake, not a runtime problem |
+| This machine's IP address cannot be determined, or is a loopback address, and no `lockKey` is set | **ERROR**; starts without the lock |
+| The lock is enabled and no `tableName` is configured (after any default), or the owner name is blank | Startup fails with an error: this is a mistake in the application's setup, not a runtime problem |
 | Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates, so startup stops (shutdown was requested) |
 
-A missing table or denied access still fails open, because making service startup depend on infrastructure that may
+A missing table, denied access, or a wrong key schema still fails open, because making service startup depend on infrastructure that may
 lag behind or be disrupted would turn an advisory lock into a deploy dependency for every service at once. It is logged
 at ERROR so it is easy to alert on, since until it is fixed the lock is silently off.
 
@@ -133,6 +136,13 @@ your own client.
 If the application, or another bundle, throws before the server has started, Dropwizard never stops the lock's
 managed objects, so the lock is not released explicitly. The process exits, the heartbeat stops with it, and the lease
 expires on its own, so other services on the host may wait up to about 30 seconds.
+
+### Commands other than `server`
+
+`run()` also executes for any custom command that extends Dropwizard's `EnvironmentCommand`, not only `server`. Such a
+command would take the lock and exit without releasing it, so other services on the host could wait up to about 30
+seconds for the lease to expire. The bundle is meant for the `server` command, so disable the lock for services where
+that matters, or avoid running other environment commands on a host while services are starting.
 
 ### Using `StartupLock` directly
 

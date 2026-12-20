@@ -109,15 +109,27 @@ public record StartupLockConfiguration(@Nullable String tableName,
      * The key to lock: the configured {@code lockKey} if there is one, otherwise
      * {@code kiwi-startup-lock-<ip address>}.
      *
-     * @throws IllegalStateException if no key is configured and this machine's IP address cannot be determined
+     * @throws IllegalStateException if no key is configured and this machine's IP address cannot be determined, or is a
+     *                               loopback or wildcard address
      */
     public String resolveLockKey() {
         return lockKey != null ? lockKey : lockKeyForHost(localHostAddress());
     }
 
+    /**
+     * A loopback or wildcard address is the same on every host, so using it would make all hosts share one lock.
+     */
+    static String hostAddressOf(InetAddress address) {
+        if (address.isLoopbackAddress() || address.isAnyLocalAddress()) {
+            throw new IllegalStateException("This host's address (" + address.getHostAddress() + ") is a loopback or"
+                    + " wildcard address, so it is not unique per host; set 'lockKey' explicitly");
+        }
+        return address.getHostAddress();
+    }
+
     private static String localHostAddress() {
         try {
-            return InetAddress.getLocalHost().getHostAddress();
+            return hostAddressOf(InetAddress.getLocalHost());
         } catch (UnknownHostException e) {
             throw new IllegalStateException("Cannot determine this host's IP address; set 'lockKey' explicitly", e);
         }

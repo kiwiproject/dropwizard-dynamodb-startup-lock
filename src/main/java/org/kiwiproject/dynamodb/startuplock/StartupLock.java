@@ -43,7 +43,7 @@ public final class StartupLock {
 
     /**
      * Try to acquire the lock for {@code lockKey}, polling until {@code maxWait} has elapsed since this method was
-     * called. It can overshoot by up to about the polling interval (1 second).
+     * called. While the lock is held it checks once per polling interval (1 second), so it does not flood DynamoDB.
      * <p>
      * If another owner holds the lock and keeps heartbeating, this returns {@link AcquireResult.TimedOut} after
      * {@code maxWait}. If the holder died, its lease (30 seconds) must expire first, so a {@code maxWait} shorter than
@@ -90,7 +90,8 @@ public final class StartupLock {
             // We do the waiting here and not in the lock client: the client keeps retrying network failures until
             // its wait time is up, which would make an unreachable DynamoDB look like a held lock for minutes.
             // Skipping its blocking wait makes it fail fast, and "held by someone else" (the only case we keep
-            // polling for) is the distinct LockCurrentlyUnavailableException.
+            // polling for) is the distinct LockCurrentlyUnavailableException. That exception is rethrown without
+            // the client sleeping, so we must pause between polls ourselves (see below).
             var options = AcquireLockOptions.builder(lockKey)
                     .withTimeUnit(TimeUnit.MILLISECONDS)
                     .withShouldSkipBlockingWait(true)
@@ -114,6 +115,11 @@ public final class StartupLock {
                         return new AcquireResult.TimedOut(waited, currentOwner(lockClient, lockKey));
                     }
                     LOG.debug("Startup lock {} is held by another owner; waited {} of {}", lockKey, waited, maxWait);
+
+                    // Without this pause the loop would call DynamoDB continuously (thousands of calls a second)
+                    var remaining = maxWait.minus(waited);
+                    var pause = timing.pollInterval().compareTo(remaining) < 0 ? timing.pollInterval() : remaining;
+                    TimeUnit.NANOSECONDS.sleep(pause.toNanos());
                 }
             }
         } catch (InterruptedException e) {
@@ -161,8 +167,12 @@ public final class StartupLock {
         }
         var lockKey = lockItem.getPartitionKey();
         try {
-            lockClient.releaseLock(lockItem);
-            LOG.info("Released startup lock {}", lockKey);
+            if (lockClient.releaseLock(lockItem)) {
+                LOG.info("Released startup lock {}", lockKey);
+            } else {
+                LOG.warn("Startup lock {} was no longer held when it was released: it expired or another service took"
+                        + " it over, so two services may have been starting at the same time", lockKey);
+            }
         } catch (RuntimeException e) {
             LOG.warn("Could not release startup lock {}; it will expire when its lease runs out", lockKey, e);
         } finally {

@@ -68,7 +68,11 @@ class StartupLockBundleTest {
                 }
             });
             bootstrap.addBundle(new StartupLockBundle<>(
-                    this::lockConfig, config -> "test-service-1.0-pid1234", clientFactory()));
+                    this::lockConfig, this::ownerName, clientFactory()));
+        }
+
+        String ownerName(TestConfig config) {
+            return "test-service-1.0-pid1234";
         }
 
         StartupLockConfiguration lockConfig(TestConfig config) {
@@ -125,6 +129,22 @@ class StartupLockBundleTest {
         @Override
         public DynamoDbClient get() {
             return delegate.get();
+        }
+    }
+
+    public static class BlankOwnerApp extends TestApp {
+        @Override
+        String ownerName(TestConfig config) {
+            return " ";
+        }
+    }
+
+    public static class ClientCannotBeCreatedApp extends TestApp {
+        @Override
+        DynamoDbClientFactory clientFactory() {
+            return new DynamoDbClientFactory(() -> {
+                throw software.amazon.awssdk.core.exception.SdkClientException.create("Unable to load region");
+            });
         }
     }
 
@@ -309,6 +329,32 @@ class StartupLockBundleTest {
             assertThat(app.getLocalPort()).isPositive();
             assertThat(LOCK_HELD_DURING_START).isTrue();
             await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void blankOwnerName_failsStartup() {
+        var app = support(BlankOwnerApp.class, "30 seconds");
+        try {
+            assertThatThrownBy(app::before).hasStackTraceContaining("owner name must not be blank");
+            assertThat(lockRowExists()).isFalse();
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void clientThatCannotBeCreated_startsWithoutLock_butLogsAnError() throws Exception {
+        var app = support(ClientCannotBeCreatedApp.class, "30 seconds");
+        try {
+            app.before();
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(loggedAt(Level.ERROR)).isTrue();
+            assertThat(warned()).isFalse();
+            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                    .anyMatch(m -> m.contains("could not create the DynamoDbClient"));
         } finally {
             app.after();
         }

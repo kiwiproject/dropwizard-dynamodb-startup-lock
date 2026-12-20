@@ -2,15 +2,19 @@ package org.kiwiproject.dynamodb.startuplock;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.util.Duration;
+import java.net.InetAddress;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 class StartupLockConfigurationTest {
 
     @Test
-    void ofTable_usesDefaults() {
+    void ofTable_usesDefaults() throws Exception {
+        assumeThisHostHasARealAddress();
         var config = StartupLockConfiguration.ofTable("locks");
 
         assertThat(config.tableName()).isEqualTo("locks");
@@ -27,6 +31,34 @@ class StartupLockConfigurationTest {
         assertThat(config.resolveLockKey()).isEqualTo("functional-test-1");
     }
 
+    /** These tests resolve this machine's own address, which is loopback on some offline or misconfigured machines. */
+    private static void assumeThisHostHasARealAddress() {
+        try {
+            var address = InetAddress.getLocalHost();
+            Assumptions.assumeFalse(address.isLoopbackAddress() || address.isAnyLocalAddress());
+        } catch (java.net.UnknownHostException e) {
+            Assumptions.abort("This machine's host name cannot be resolved");
+        }
+    }
+
+    @Test
+    void hostAddressOf_usesARealAddress() throws Exception {
+        var address = InetAddress.getByAddress(new byte[]{10, 1, 2, 3});
+
+        assertThat(StartupLockConfiguration.hostAddressOf(address)).isEqualTo("10.1.2.3");
+    }
+
+    @Test
+    void hostAddressOf_rejectsLoopbackAndWildcardAddresses() throws Exception {
+        assertThatIllegalStateException().isThrownBy(
+                        () -> StartupLockConfiguration.hostAddressOf(InetAddress.getByAddress(new byte[]{127, 0, 1, 1})))
+                .withMessageContaining("lockKey");
+        assertThatIllegalStateException().isThrownBy(
+                () -> StartupLockConfiguration.hostAddressOf(InetAddress.getLoopbackAddress()));
+        assertThatIllegalStateException().isThrownBy(
+                () -> StartupLockConfiguration.hostAddressOf(InetAddress.getByAddress(new byte[]{0, 0, 0, 0})));
+    }
+
     @Test
     void lockKeyForHost_prefixesTheHost() {
         assertThat(StartupLockConfiguration.lockKeyForHost("10.1.2.3")).isEqualTo("kiwi-startup-lock-10.1.2.3");
@@ -40,6 +72,7 @@ class StartupLockConfigurationTest {
 
     @Test
     void resolveLockKey_defaultsToLockKeyForThisHost() throws Exception {
+        assumeThisHostHasARealAddress();
         var address = java.net.InetAddress.getLocalHost().getHostAddress();
 
         assertThat(StartupLockConfiguration.ofTable("locks").resolveLockKey())
