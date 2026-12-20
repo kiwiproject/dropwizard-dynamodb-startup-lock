@@ -102,6 +102,65 @@ The bundle builds its own `DynamoDbClient` (default region and credentials, 2s p
 timeouts) and closes it after releasing the lock. To customize the client (for example to set an endpoint, region, or
 credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle still closes what the supplier returns.
 
+### Custom client (custom key stores and trust stores, endpoints, timeouts)
+
+Where the default client is not enough, such as an environment with its own certificate authority, a mutual TLS
+requirement, or a private DynamoDB endpoint, pass a `Supplier<DynamoDbClient>`:
+
+```java
+bootstrap.addBundle(new StartupLockBundle<MyConfiguration>(
+        MyConfiguration::getStartupLock,
+        MyConfiguration::startupLockOwnerName,
+        MyApplication::newDynamoDbClient));
+```
+
+```java
+static DynamoDbClient newDynamoDbClient() {
+    TrustManager[] trustManagers;
+    KeyManager[] keyManagers;
+    try {
+        // load these from your trust store and key store with KeyStore, TrustManagerFactory and KeyManagerFactory
+        trustManagers = loadTrustManagers();
+        keyManagers = loadKeyManagers();
+    } catch (GeneralSecurityException | IOException e) {
+        throw new IllegalStateException("Unable to load the key store or trust store", e);
+    }
+
+    var httpClientBuilder = Apache5HttpClient.builder()
+            .tlsTrustManagersProvider(() -> trustManagers)
+            .tlsKeyManagersProvider(() -> keyManagers)
+            .connectionTimeout(Duration.ofSeconds(2))
+            .socketTimeout(Duration.ofSeconds(3))
+            .connectionAcquisitionTimeout(Duration.ofSeconds(3));
+
+    return DynamoDbClient.builder()
+            .httpClientBuilder(httpClientBuilder)
+            .region(Region.US_EAST_1)
+            .endpointOverride(URI.create("https://dynamodb.example.internal"))
+            .overrideConfiguration(ClientOverrideConfiguration.builder()
+                    .apiCallAttemptTimeout(Duration.ofSeconds(2))
+                    .apiCallTimeout(Duration.ofSeconds(5))
+                    .build())
+            .build();
+}
+```
+
+Things to know when supplying your own client:
+
+- The supplier runs only when the lock is enabled, after the configuration is parsed. The bundle closes the client it
+  returns, after releasing the lock (or straight away if the lock was not acquired). Pass the HTTP client as a
+  *builder*, as above, so that closing the `DynamoDbClient` also closes the HTTP client.
+- If the supplier throws, the bundle logs an ERROR and starts without the lock, as for any other configuration
+  problem. If it returns `null`, startup fails.
+- Set the timeouts yourself: the 2s per attempt and 5s per call limits only apply to the default client. Keep
+  `apiCallTimeout` at or below the 5s heartbeat period, so that a stalled call cannot outlast the heartbeat.
+- `Apache5HttpClient` comes from `software.amazon.awssdk:apache5-client`, which this library has only at runtime. If
+  your code uses it, declare that dependency yourself.
+- A TLS problem that only shows up on the first call (for example `PKIX path building failed`) is swallowed by the AWS
+  Labs lock client, so the bundle can only report the generic "Didn't acquire lock" warning. The real cause is in the
+  `com.amazonaws.services.dynamodbv2.AmazonDynamoDBLockClient` logger, so check it the first time you run against a new
+  environment.
+
 ### Waiting and `maxWait`
 
 After a multiservice deployment, the last service on a host waits for all the others, so the default `maxWait` is
