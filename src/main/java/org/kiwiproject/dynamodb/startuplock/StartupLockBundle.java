@@ -1,0 +1,158 @@
+package org.kiwiproject.dynamodb.startuplock;
+
+import static java.util.Objects.requireNonNull;
+
+import io.dropwizard.core.Configuration;
+import io.dropwizard.core.ConfiguredBundle;
+import io.dropwizard.core.setup.Environment;
+import io.dropwizard.lifecycle.Managed;
+import java.time.Duration;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
+/**
+ * Takes a per-host {@link StartupLock} when the bundle runs, and releases it once the Jetty server has started (so
+ * the application and admin ports are bound). If startup fails, the lock is released when the application stops.
+ * <p>
+ * Add it <em>first</em> in {@code initialize()} so the lock is taken before other bundles do startup work, and take
+ * care not to choose any ports before then:
+ * <pre>{@code
+ * bootstrap.addBundle(new StartupLockBundle<>(
+ *         MyConfiguration::getStartupLock,
+ *         config -> "my-service-1.2.3-" + config.getPort()));
+ * }</pre>
+ * <p>
+ * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
+ * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
+ * port-collision races; it does not guarantee they cannot happen. Only thread interruption stops startup.
+ * <p>
+ * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock.
+ *
+ * @param <C> the application's configuration type
+ */
+public class StartupLockBundle<C extends Configuration> implements ConfiguredBundle<C> {
+
+    private static final Logger LOG = LoggerFactory.getLogger(StartupLockBundle.class);
+
+    private final Function<C, StartupLockConfiguration> configurationProvider;
+    private final Function<C, String> ownerNameProvider;
+    private final Supplier<DynamoDbClient> dynamoDbClientFactory;
+
+    /**
+     * Uses a client with the default region and credentials and short, bounded timeouts, so an unreachable DynamoDB
+     * delays startup by seconds and not minutes.
+     *
+     * @param configurationProvider gets the lock configuration from the application's configuration
+     * @param ownerNameProvider     gets the owner name recorded in the lock row, which should identify the service,
+     *                              its version, and its port, so that it is clear who holds the lock
+     */
+    public StartupLockBundle(Function<C, StartupLockConfiguration> configurationProvider,
+                             Function<C, String> ownerNameProvider) {
+        this(configurationProvider, ownerNameProvider, StartupLockBundle::newBoundedClient);
+    }
+
+    /**
+     * Use your own client, for example to set a region, endpoint, or credentials. Bound its timeouts yourself (see
+     * the README). The bundle closes the client it gets from the factory.
+     */
+    public StartupLockBundle(Function<C, StartupLockConfiguration> configurationProvider,
+                             Function<C, String> ownerNameProvider,
+                             Supplier<DynamoDbClient> dynamoDbClientFactory) {
+        this.configurationProvider = requireNonNull(configurationProvider, "configurationProvider must not be null");
+        this.ownerNameProvider = requireNonNull(ownerNameProvider, "ownerNameProvider must not be null");
+        this.dynamoDbClientFactory = requireNonNull(dynamoDbClientFactory, "dynamoDbClientFactory must not be null");
+    }
+
+    /**
+     * One attempt may take at most 2 seconds, and all attempts (including retries) at most 5 seconds, which is also
+     * the heartbeat period. So the worst case for a failed acquire is a few seconds.
+     */
+    private static DynamoDbClient newBoundedClient() {
+        return DynamoDbClient.builder()
+                .overrideConfiguration(ClientOverrideConfiguration.builder()
+                        .apiCallAttemptTimeout(Duration.ofSeconds(2))
+                        .apiCallTimeout(Duration.ofSeconds(5))
+                        .build())
+                .build();
+    }
+
+    @Override
+    public void run(C configuration, Environment environment) throws Exception {
+        var lockConfig = configurationProvider.apply(configuration);
+        var ownerName = ownerNameProvider.apply(configuration);
+
+        DynamoDbClient dynamoDb = null;
+        try {
+            var lockKey = lockConfig.lockKey();
+            dynamoDb = dynamoDbClientFactory.get();
+
+            var result = StartupLock.acquire(dynamoDb, lockConfig.tableName(), lockKey, ownerName,
+                    lockConfig.maxWait().toJavaDuration());
+
+            if (result instanceof AcquireResult.Acquired acquired) {
+                manageLock(environment, dynamoDb, acquired.lock());
+                return;
+            }
+
+            logNotAcquired(ownerName, lockKey, lockConfig, result);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeQuietly(dynamoDb);
+            throw e;
+        } catch (RuntimeException e) {
+            LOG.warn("Could not acquire startup lock (owner: {}); continuing startup without it", ownerName, e);
+        }
+
+        // Only reached when no lock is held, so nothing needs the client any more
+        closeQuietly(dynamoDb);
+    }
+
+    private static void manageLock(Environment environment, DynamoDbClient dynamoDb, StartupLock lock) {
+        // Registered before the lock's own Managed. Dropwizard stops managed objects in reverse registration
+        // order, so the lock is released first and the client closed after it.
+        environment.lifecycle().manage(new Managed() {
+            @Override
+            public void stop() {
+                dynamoDb.close();
+            }
+        });
+
+        // Normal path: the server has started, so its ports are bound
+        environment.lifecycle().addServerLifecycleListener(server -> lock.release());
+
+        // Failed startup: the server never started, so release when the application stops
+        environment.lifecycle().manage(new Managed() {
+            @Override
+            public void stop() {
+                lock.release();
+            }
+        });
+    }
+
+    private static void logNotAcquired(String ownerName,
+                                       String lockKey,
+                                       StartupLockConfiguration lockConfig,
+                                       AcquireResult result) {
+        if (result instanceof AcquireResult.TimedOut timedOut) {
+            LOG.warn("Could not acquire startup lock {} for {} within {} (still held by {}); continuing startup without it",
+                    lockKey, ownerName, lockConfig.maxWait(), timedOut.heldBy().orElse("unknown"));
+        } else if (result instanceof AcquireResult.Failed failed) {
+            LOG.warn("Could not acquire startup lock {} for {} because the lock service failed; continuing startup without it",
+                    lockKey, ownerName, failed.cause());
+        }
+    }
+
+    private static void closeQuietly(DynamoDbClient dynamoDb) {
+        if (dynamoDb != null) {
+            try {
+                dynamoDb.close();
+            } catch (RuntimeException e) {
+                LOG.debug("Error closing DynamoDbClient", e);
+            }
+        }
+    }
+}

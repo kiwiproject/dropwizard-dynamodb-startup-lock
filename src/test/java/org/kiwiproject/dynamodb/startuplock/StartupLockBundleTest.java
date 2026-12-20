@@ -1,0 +1,276 @@
+package org.kiwiproject.dynamodb.startuplock;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.dropwizard.core.Application;
+import io.dropwizard.core.Configuration;
+import io.dropwizard.core.ConfiguredBundle;
+import io.dropwizard.core.setup.Bootstrap;
+import io.dropwizard.core.setup.Environment;
+import io.dropwizard.lifecycle.Managed;
+import io.dropwizard.testing.ConfigOverride;
+import io.dropwizard.testing.DropwizardTestSupport;
+import io.dropwizard.testing.ResourceHelpers;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+
+@Timeout(90)
+class StartupLockBundleTest {
+
+    private static final String CONFIG = ResourceHelpers.resourceFilePath("test-config.yml");
+    private static final String HOST = "bundle-test-host";
+    private static final String LOCK_KEY = "startup-" + HOST;
+    private static final Timing FAST =
+            new Timing(Duration.ofSeconds(2), Duration.ofMillis(500), Duration.ofMillis(100), true);
+
+    private static DynamoDbClient observer;
+    private static String table;
+
+    private static final AtomicBoolean LOCK_HELD_DURING_START = new AtomicBoolean();
+    private static final AtomicReference<Integer> UNREACHABLE_PORT = new AtomicReference<>();
+
+    private static final AtomicReference<ListAppender<ILoggingEvent>> LOGS = new AtomicReference<>();
+
+    private ListAppender<ILoggingEvent> logs;
+    private Logger bundleLogger;
+
+    public static class TestConfig extends Configuration {
+        @JsonProperty
+        StartupLockConfiguration startupLock;
+    }
+
+    public static class TestApp extends Application<TestConfig> {
+        @Override
+        public void initialize(Bootstrap<TestConfig> bootstrap) {
+            // Dropwizard reconfigures logging after parsing the config, which detaches appenders added earlier,
+            // so attach ours from a bundle that runs just before the one under test
+            bootstrap.addBundle(new ConfiguredBundle<TestConfig>() {
+                @Override
+                public void run(TestConfig configuration, Environment environment) {
+                    ((Logger) LoggerFactory.getLogger(StartupLockBundle.class)).addAppender(LOGS.get());
+                }
+            });
+            bootstrap.addBundle(new StartupLockBundle<>(
+                    config -> config.startupLock, config -> "test-service-1.0-8080", clientFactory()));
+        }
+
+        DynamoDbClientFactory clientFactory() {
+            return new DynamoDbClientFactory(DynamoDbLocalSupport::newClient);
+        }
+
+        @Override
+        public void run(TestConfig configuration, Environment environment) {
+            environment.lifecycle().manage(new Managed() {
+                @Override
+                public void start() {
+                    try {
+                        LOCK_HELD_DURING_START.set(DynamoDbLocalSupport.lockRowExists(
+                                observer, configuration.startupLock.tableName(), configuration.startupLock.lockKey()));
+                    } catch (RuntimeException e) {
+                        LOCK_HELD_DURING_START.set(false); // e.g. the table does not exist
+                    }
+                }
+            });
+        }
+    }
+
+    public static class FailingApp extends TestApp {
+        @Override
+        public void run(TestConfig configuration, Environment environment) {
+            environment.lifecycle().manage(new Managed() {
+                @Override
+                public void start() {
+                    throw new IllegalStateException("simulated startup failure");
+                }
+            });
+        }
+    }
+
+    public static class UnreachableDynamoDbApp extends TestApp {
+        @Override
+        DynamoDbClientFactory clientFactory() {
+            return new DynamoDbClientFactory(() -> DynamoDbLocalSupport.newClient(UNREACHABLE_PORT.get()));
+        }
+    }
+
+    /** Named type so the apps above can override how the client is built. */
+    static final class DynamoDbClientFactory implements java.util.function.Supplier<DynamoDbClient> {
+        private final java.util.function.Supplier<DynamoDbClient> delegate;
+
+        DynamoDbClientFactory(java.util.function.Supplier<DynamoDbClient> delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public DynamoDbClient get() {
+            return delegate.get();
+        }
+    }
+
+    @BeforeAll
+    static void setUpAll() {
+        observer = DynamoDbLocalSupport.newClient();
+        table = DynamoDbLocalSupport.createLockTable();
+    }
+
+    @AfterAll
+    static void tearDownAll() {
+        observer.close();
+    }
+
+    @BeforeEach
+    void setUp() {
+        LOCK_HELD_DURING_START.set(false);
+        logs = new ListAppender<>();
+        logs.start();
+        LOGS.set(logs);
+        bundleLogger = (Logger) LoggerFactory.getLogger(StartupLockBundle.class);
+    }
+
+    @AfterEach
+    void tearDown() {
+        bundleLogger.detachAppender(logs);
+    }
+
+    private DropwizardTestSupport<TestConfig> support(Class<? extends Application<TestConfig>> app, String maxWait) {
+        return new DropwizardTestSupport<>(app, CONFIG,
+                ConfigOverride.config("startupLock.tableName", table),
+                ConfigOverride.config("startupLock.hostname", HOST),
+                ConfigOverride.config("startupLock.maxWait", maxWait));
+    }
+
+    private boolean lockRowExists() {
+        return DynamoDbLocalSupport.lockRowExists(observer, table, LOCK_KEY);
+    }
+
+    private boolean warned() {
+        return logs.list.stream().anyMatch(e -> e.getLevel() == Level.WARN
+                && e.getFormattedMessage().contains("continuing startup without it")
+                && e.getFormattedMessage().contains(LOCK_KEY));
+    }
+
+    @Test
+    void lockIsHeldWhileStarting_andReleasedOnceServerHasStarted() throws Exception {
+        var app = support(TestApp.class, "30 seconds");
+        app.before();
+        try {
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(LOCK_HELD_DURING_START).isTrue();
+            await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
+            assertThat(warned()).isFalse();
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void lockIsReleasedWhenStartupFails() {
+        var app = support(FailingApp.class, "30 seconds");
+        try {
+            assertThatThrownBy(app::before).isInstanceOf(Exception.class);
+            await().atMost(Duration.ofSeconds(5)).until(() -> !lockRowExists());
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void startsWithoutLock_andWarns_whenHeldByAnotherPastMaxWait() throws Exception {
+        var holder = ((AcquireResult.Acquired) StartupLock.acquire(
+                observer, table, LOCK_KEY, "other-service-9.9-9090", Duration.ofSeconds(5), FAST)).lock();
+        var app = support(TestApp.class, "1 second");
+        try {
+            app.before();
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(warned()).isTrue();
+            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                    .anyMatch(m -> m.contains("other-service-9.9-9090") && m.contains("test-service-1.0-8080"));
+            // not ours to release: the other owner still holds it
+            assertThat(lockRowExists()).isTrue();
+        } finally {
+            app.after();
+            holder.release();
+        }
+    }
+
+    @Test
+    void startsWithoutLock_whenTableDoesNotExist() throws Exception {
+        var app = new DropwizardTestSupport<>(TestApp.class, CONFIG,
+                ConfigOverride.config("startupLock.tableName", "no-such-table-" + UUID.randomUUID()),
+                ConfigOverride.config("startupLock.hostname", HOST));
+        try {
+            app.before();
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(warned()).isTrue();
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void startsWithoutLock_withinBoundedTime_whenDynamoDbIsUnreachable() throws Exception {
+        UNREACHABLE_PORT.set(DynamoDbLocalSupport.freePort());
+        var app = support(UnreachableDynamoDbApp.class, "5 minutes");
+        try {
+            var start = System.nanoTime();
+            app.before();
+            var elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+            assertThat(app.getLocalPort()).isPositive();
+            assertThat(warned()).isTrue();
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(30));
+        } finally {
+            app.after();
+        }
+    }
+
+    @Test
+    void interruptWhileWaitingIsNotSwallowed() throws Exception {
+        var holder = ((AcquireResult.Acquired) StartupLock.acquire(
+                observer, table, LOCK_KEY, "other-service", Duration.ofSeconds(5), FAST)).lock();
+        var bundle = new StartupLockBundle<TestConfig>(
+                c -> c.startupLock, c -> "owner", DynamoDbLocalSupport::newClient);
+        var config = new TestConfig();
+        config.startupLock = new StartupLockConfiguration(table, HOST, io.dropwizard.util.Duration.minutes(5));
+
+        var thrown = new AtomicReference<Throwable>();
+        var interruptedFlag = new AtomicBoolean();
+        var thread = new Thread(() -> {
+            try {
+                bundle.run(config, new Environment("interrupt-test"));
+            } catch (Exception e) {
+                thrown.set(e);
+                interruptedFlag.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        try {
+            thread.start();
+            Thread.sleep(500);
+            thread.interrupt();
+            thread.join(15_000);
+
+            assertThat(thread.isAlive()).isFalse();
+            assertThat(thrown.get()).isInstanceOf(InterruptedException.class);
+            assertThat(interruptedFlag).isTrue();
+        } finally {
+            holder.release();
+        }
+    }
+}
