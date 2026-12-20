@@ -103,7 +103,8 @@ credentials), pass a `Supplier<DynamoDbClient>` as a third argument; the bundle 
 ### Waiting and `maxWait`
 
 After a multi-service deploy, the last service on a host waits for all the others, so the default `maxWait` is
-5 minutes. `maxWait` is the **total** time to wait, measured from the start of acquiring. (The underlying AWS Labs lock
+5 minutes. `maxWait` is the **total** time to wait, measured from the start of acquiring (it can overshoot by up to about
+a second, the polling interval). (The underlying AWS Labs lock
 client would add the holder's lease on top of its own wait, and would keep retrying network failures for the whole
 wait, so this library does its own polling.) A holder that died is only taken over after its lease expires (about 30s),
 so keep `maxWait` comfortably longer than that.

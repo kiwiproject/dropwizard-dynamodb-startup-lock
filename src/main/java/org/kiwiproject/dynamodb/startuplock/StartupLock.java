@@ -43,7 +43,7 @@ public final class StartupLock {
 
     /**
      * Try to acquire the lock for {@code lockKey}, polling until {@code maxWait} has elapsed since this method was
-     * called.
+     * called. It can overshoot by up to about the polling interval (1 second).
      * <p>
      * If another owner holds the lock and keeps heartbeating, this returns {@link AcquireResult.TimedOut} after
      * {@code maxWait}. If the holder died, its lease (30 seconds) must expire first, so a {@code maxWait} shorter than
