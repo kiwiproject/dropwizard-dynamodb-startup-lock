@@ -2,6 +2,7 @@ package org.kiwiproject.dynamodb.startuplock;
 
 import static java.util.Objects.requireNonNull;
 
+import com.amazonaws.services.dynamodbv2.model.LockTableDoesNotExistException;
 import io.dropwizard.core.Configuration;
 import io.dropwizard.core.ConfiguredBundle;
 import io.dropwizard.core.setup.Environment;
@@ -11,8 +12,10 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException;
 
 /**
  * Takes a per-host {@link StartupLock} when the bundle runs, and releases it once the Jetty server has started (so
@@ -29,7 +32,8 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
  * <strong>The lock is advisory and fails open.</strong> If it cannot be acquired within the configured maximum wait,
  * or DynamoDB is unreachable or errors, a warning is logged and startup continues without the lock. It reduces
  * port-collision races; it does not guarantee they cannot happen. Startup is stopped only by thread interruption, or
- * by a lock that is enabled with no table name configured (a configuration mistake).
+ * by a lock that is enabled with no table name configured (a configuration mistake). A table that does not exist, or
+ * access being denied, also fails open but is logged at ERROR, since it is almost certainly a configuration problem.
  * <p>
  * The bundle builds the {@link DynamoDbClient}, so it also closes it, after releasing the lock. The bundle must be
  * added in {@code initialize()}, before the configuration is available, so a service that does not need the lock
@@ -159,9 +163,40 @@ public class StartupLockBundle<C extends Configuration> implements ConfiguredBun
             LOG.warn("Could not acquire startup lock {} for {} within {} (still held by {}); continuing startup without it",
                     lockKey, ownerName, lockConfig.maxWait(), timedOut.heldBy().orElse("unknown"));
         } else if (result instanceof AcquireResult.Failed failed) {
-            LOG.warn("Could not acquire startup lock {} for {} because the lock service failed; continuing startup without it",
-                    lockKey, ownerName, failed.cause());
+            if (isLikelyMisconfiguration(failed.cause())) {
+                // Still fails open, but loudly: the lock is silently off until someone fixes the configuration
+                LOG.error("The startup lock {} is NOT working for {}: table {} does not exist or access to it is"
+                                + " denied, which is almost certainly a configuration problem (check the table name"
+                                + " and IAM permissions); continuing startup without it",
+                        lockKey, ownerName, lockConfig.tableName(), failed.cause());
+            } else {
+                LOG.warn("Could not acquire startup lock {} for {} because the lock service failed; continuing startup without it",
+                        lockKey, ownerName, failed.cause());
+            }
         }
+    }
+
+    /**
+     * Whether DynamoDB gave a definite answer that points at configuration and not at an outage: the table does not
+     * exist, or access to it is denied. Unreachable endpoints, timeouts, and throttling are not included.
+     */
+    static boolean isLikelyMisconfiguration(Throwable failure) {
+        for (var t = failure; t != null; t = t.getCause()) {
+            if (t instanceof ResourceNotFoundException || t instanceof LockTableDoesNotExistException) {
+                return true;
+            }
+            if (t instanceof AwsServiceException serviceException && isAccessDenied(serviceException)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAccessDenied(AwsServiceException e) {
+        var errorCode = e.awsErrorDetails() == null ? null : e.awsErrorDetails().errorCode();
+        return e.statusCode() == 403
+                || "AccessDeniedException".equals(errorCode)
+                || "UnrecognizedClientException".equals(errorCode);
     }
 
     private static void closeQuietly(DynamoDbClient dynamoDb) {

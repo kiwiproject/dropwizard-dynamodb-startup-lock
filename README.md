@@ -113,10 +113,15 @@ so keep `maxWait` comfortably longer than that.
 | Situation | Result |
 |---|---|
 | Lock still held by another owner after `maxWait` | Warning naming the holder; starts without the lock |
-| DynamoDB unreachable, table missing, access denied | Warning with the cause; starts without the lock |
+| The table does not exist in DynamoDB, or access to it is denied | **ERROR** with the cause, saying this is almost certainly a configuration problem; starts without the lock |
+| DynamoDB unreachable, timeouts, throttling, other service errors | Warning with the cause; starts without the lock |
 | This machine's IP address cannot be determined (and no `lockKey` is set) | Warning; starts without the lock |
 | The lock is enabled and no `tableName` is configured (after any default) | Startup fails with an error: this is a configuration mistake, not a runtime problem |
 | Thread interrupted while waiting | Interrupt flag restored and `InterruptedException` propagates, so startup stops (shutdown was requested) |
+
+A missing table or denied access still fails open, because making service startup depend on infrastructure that may
+lag behind or be disrupted would turn an advisory lock into a deploy dependency for every service at once. It is logged
+at ERROR so it is easy to alert on, since until it is fixed the lock is silently off.
 
 Service failures are not retried until `maxWait`; they are reported as soon as the failing call returns. With the default
 client a refused connection or a missing table fails in well under a second, and a connection that hangs (measured with

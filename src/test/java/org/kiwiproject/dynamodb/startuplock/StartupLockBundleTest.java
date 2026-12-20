@@ -182,7 +182,11 @@ class StartupLockBundleTest {
     }
 
     private boolean warned() {
-        return logs.list.stream().anyMatch(e -> e.getLevel() == Level.WARN
+        return loggedAt(Level.WARN);
+    }
+
+    private boolean loggedAt(Level level) {
+        return logs.list.stream().anyMatch(e -> e.getLevel() == level
                 && e.getFormattedMessage().contains("continuing startup without it")
                 && e.getFormattedMessage().contains(LOCK_KEY));
     }
@@ -232,14 +236,18 @@ class StartupLockBundleTest {
     }
 
     @Test
-    void startsWithoutLock_whenTableDoesNotExist() throws Exception {
+    void startsWithoutLock_butLogsAnError_whenTableDoesNotExist() throws Exception {
+        var missingTable = "no-such-table-" + UUID.randomUUID();
         var app = new DropwizardTestSupport<>(TestApp.class, CONFIG,
-                ConfigOverride.config("startupLock.tableName", "no-such-table-" + UUID.randomUUID()),
+                ConfigOverride.config("startupLock.tableName", missingTable),
                 ConfigOverride.config("startupLock.lockKey", LOCK_KEY));
         try {
             app.before();
             assertThat(app.getLocalPort()).isPositive();
-            assertThat(warned()).isTrue();
+            assertThat(loggedAt(Level.ERROR)).isTrue();
+            assertThat(warned()).isFalse();
+            assertThat(logs.list.stream().map(ILoggingEvent::getFormattedMessage))
+                    .anyMatch(m -> m.contains(missingTable) && m.contains("configuration problem"));
         } finally {
             app.after();
         }
@@ -255,7 +263,9 @@ class StartupLockBundleTest {
             var elapsed = Duration.ofNanos(System.nanoTime() - start);
 
             assertThat(app.getLocalPort()).isPositive();
+            // unreachable could be an outage, so it is a warning and not the configuration-problem error
             assertThat(warned()).isTrue();
+            assertThat(loggedAt(Level.ERROR)).isFalse();
             assertThat(elapsed).isLessThan(Duration.ofSeconds(30));
         } finally {
             app.after();
