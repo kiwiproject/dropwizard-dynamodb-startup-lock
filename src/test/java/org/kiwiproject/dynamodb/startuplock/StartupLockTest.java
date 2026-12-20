@@ -136,6 +136,52 @@ class StartupLockTest {
     }
 
     @Test
+    void acquire_whenHeld_logsInfoOnceNamingTheHolder_andDoesNotWarnForAShortWait() throws InterruptedException {
+        var key = newKey();
+        var holder = acquired(StartupLock.acquire(dynamoDb, table, key, "holder", Duration.ofSeconds(5), FAST));
+        try {
+            // Shorter than the 2s lease, so many polls find the lock held, but not for long enough to warn
+            StartupLock.acquire(dynamoDb, table, key, "waiter", Duration.ofSeconds(1), FAST);
+
+            assertThat(logs.list)
+                    .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
+                    .singleElement()
+                    .satisfies(e -> {
+                        assertThat(e.getLevel()).isEqualTo(Level.INFO);
+                        assertThat(e.getFormattedMessage()).contains(key).contains("waiting up to 1s");
+                    });
+            assertThat(logs.list).noneMatch(e -> e.getLevel() == Level.WARN);
+        } finally {
+            holder.release();
+        }
+    }
+
+    @Test
+    void acquire_whenStillHeldAfterALease_warnsOnceNamingTheHolder() throws InterruptedException {
+        var key = newKey();
+        var holder = acquired(StartupLock.acquire(dynamoDb, table, key, "holder", Duration.ofSeconds(5), FAST));
+        try {
+            // Longer than the 2s lease, and the holder keeps heartbeating, so it is still held when we give up
+            var result = StartupLock.acquire(dynamoDb, table, key, "waiter", Duration.ofSeconds(4), FAST);
+            assertThat(result).isInstanceOf(AcquireResult.TimedOut.class);
+
+            assertThat(logs.list)
+                    .filteredOn(e -> e.getLevel() == Level.WARN)
+                    .singleElement()
+                    .satisfies(e -> assertThat(e.getFormattedMessage())
+                            .contains(key)
+                            .contains("still held by holder")
+                            .containsPattern("after waiting [23]s")   // the lease is 2s; allow a late poll
+                            .contains("up to 4s in total"));
+            assertThat(logs.list)
+                    .filteredOn(e -> e.getFormattedMessage().contains("is held by holder"))
+                    .hasSize(1);
+        } finally {
+            holder.release();
+        }
+    }
+
+    @Test
     void acquire_maxWaitIsTotalWaitAndNotAddedToTheLease() throws InterruptedException {
         var key = newKey();
         var holder = acquired(StartupLock.acquire(dynamoDb, table, key, "holder", Duration.ofSeconds(5), FAST));

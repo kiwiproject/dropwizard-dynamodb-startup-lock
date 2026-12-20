@@ -46,6 +46,7 @@ class StartupLockBundleTest {
 
     private static final AtomicBoolean LOCK_HELD_DURING_START = new AtomicBoolean();
     private static final AtomicReference<Integer> UNREACHABLE_PORT = new AtomicReference<>();
+    private static final AtomicReference<String> TABLE_SEEN_BY_CLIENT_FACTORY = new AtomicReference<>();
 
     private static final AtomicReference<ListAppender<ILoggingEvent>> LOGS = new AtomicReference<>();
 
@@ -68,8 +69,11 @@ class StartupLockBundleTest {
                     ((Logger) LoggerFactory.getLogger(StartupLockBundle.class)).addAppender(LOGS.get());
                 }
             });
-            bootstrap.addBundle(new StartupLockBundle<>(
-                    this::lockConfig, this::ownerName, clientFactory()));
+            bootstrap.addBundle(lockBundle());
+        }
+
+        StartupLockBundle<TestConfig> lockBundle() {
+            return new StartupLockBundle<>(this::lockConfig, this::ownerName, clientFactory());
         }
 
         String ownerName(TestConfig config) {
@@ -120,7 +124,7 @@ class StartupLockBundleTest {
     }
 
     /** Named type so the apps above can override how the client is built. */
-    static final class DynamoDbClientFactory implements java.util.function.Supplier<DynamoDbClient> {
+    static final class DynamoDbClientFactory implements java.util.function.Function<TestConfig, DynamoDbClient> {
         private final java.util.function.Supplier<DynamoDbClient> delegate;
 
         DynamoDbClientFactory(java.util.function.Supplier<DynamoDbClient> delegate) {
@@ -128,8 +132,19 @@ class StartupLockBundleTest {
         }
 
         @Override
-        public DynamoDbClient get() {
+        public DynamoDbClient apply(TestConfig configuration) {
             return delegate.get();
+        }
+    }
+
+    /** Builds the client from the parsed configuration, using the Function constructor. */
+    public static class ConfigDrivenClientApp extends TestApp {
+        @Override
+        StartupLockBundle<TestConfig> lockBundle() {
+            return new StartupLockBundle<>(this::lockConfig, this::ownerName, configuration -> {
+                TABLE_SEEN_BY_CLIENT_FACTORY.set(configuration.startupLock.tableName());
+                return DynamoDbLocalSupport.newClient();
+            });
         }
     }
 
@@ -149,7 +164,7 @@ class StartupLockBundleTest {
         }
     }
 
-    /** Like core-service would: the table name is supplied as a default, so the YAML does not need it. */
+    /** Like a shared base application might: the table name is supplied as a default, so the YAML does not need it. */
     public static class DefaultTableApp extends TestApp {
         @Override
         StartupLockConfiguration lockConfig(TestConfig config) {
@@ -180,6 +195,7 @@ class StartupLockBundleTest {
     @BeforeEach
     void setUp() {
         LOCK_HELD_DURING_START.set(false);
+        TABLE_SEEN_BY_CLIENT_FACTORY.set(null);
         logs = new ListAppender<>();
         logs.start();
         LOGS.set(logs);
@@ -336,6 +352,21 @@ class StartupLockBundleTest {
     }
 
     @Test
+    void clientFactoryFunction_receivesTheParsedConfiguration_andItsClientTakesTheLock() throws Exception {
+        var app = support(ConfigDrivenClientApp.class, "30 seconds");
+        try {
+            app.before();
+
+            // The table name only exists in the parsed configuration (it was set as a config override)
+            assertThat(TABLE_SEEN_BY_CLIENT_FACTORY.get()).isEqualTo(table);
+            assertThat(LOCK_HELD_DURING_START).isTrue();
+        } finally {
+            app.after();
+        }
+        assertThat(lockRowExists()).isFalse();
+    }
+
+    @Test
     void blankOwnerName_failsStartup() {
         var app = support(BlankOwnerApp.class, "30 seconds");
         try {
@@ -366,7 +397,7 @@ class StartupLockBundleTest {
         var holder = ((AcquireResult.Acquired) StartupLock.acquire(
                 observer, table, LOCK_KEY, "other-service", Duration.ofSeconds(5), FAST)).lock();
         var bundle = new StartupLockBundle<TestConfig>(
-                c -> c.startupLock, c -> "owner", DynamoDbLocalSupport::newClient);
+                c -> c.startupLock, c -> "owner", c -> DynamoDbLocalSupport.newClient());
         var config = new TestConfig();
         config.startupLock = new StartupLockConfiguration(table, LOCK_KEY, io.dropwizard.util.Duration.minutes(5), null);
 

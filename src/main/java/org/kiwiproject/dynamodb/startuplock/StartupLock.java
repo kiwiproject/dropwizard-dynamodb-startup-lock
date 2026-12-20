@@ -136,6 +136,8 @@ public final class StartupLock {
                 .withDeleteLockOnRelease(true)
                 .build();
 
+        var waitLogger = new WaitLogger(lockClient, lockKey, maxWait, timing.lease());
+
         while (true) {
             if (Thread.interrupted()) {
                 throw new InterruptedException("The interrupt flag was set");
@@ -150,12 +152,54 @@ public final class StartupLock {
                     return new AcquireResult.TimedOut(waited, currentOwner(lockClient, lockKey));
                 }
                 LOG.debug("Startup lock {} is held by another owner; waited {} of {}", lockKey, waited, maxWait);
+                waitLogger.lockIsHeld(waited);
 
                 // Without this pause the loop would call DynamoDB continuously (thousands of calls a second)
                 var remaining = maxWait.minus(waited);
                 var pause = timing.pollInterval().compareTo(remaining) < 0 ? timing.pollInterval() : remaining;
                 TimeUnit.NANOSECONDS.sleep(pause.toNanos());
             }
+        }
+    }
+
+    /**
+     * Says something useful while waiting, since otherwise a waiting service looks hung. Services usually log only
+     * WARN and above, so there is an INFO line the first time the lock is found held, for anyone who has this logger
+     * at INFO, and one WARN if it is still held after a lease: by then the holder is either slow to start, or died
+     * and is waiting for its lease to be taken over. Only one of each, so a long wait does not fill the log.
+     */
+    private static final class WaitLogger {
+
+        private final AmazonDynamoDBLockClient lockClient;
+        private final String lockKey;
+        private final Duration maxWait;
+        private final Duration warnAfter;
+        private boolean loggedHeld;
+        private boolean warnedLongWait;
+
+        WaitLogger(AmazonDynamoDBLockClient lockClient, String lockKey, Duration maxWait, Duration warnAfter) {
+            this.lockClient = lockClient;
+            this.lockKey = lockKey;
+            this.maxWait = maxWait;
+            this.warnAfter = warnAfter;
+        }
+
+        void lockIsHeld(Duration waited) {
+            if (!loggedHeld) {
+                loggedHeld = true;
+                LOG.info("Startup lock {} is held by {}; waiting up to {}s for it to be released",
+                        lockKey, holder(), maxWait.toSeconds());
+            }
+
+            if (!warnedLongWait && waited.compareTo(warnAfter) >= 0) {
+                warnedLongWait = true;
+                LOG.warn("Startup lock {} is still held by {} after waiting {}s; will keep waiting up to {}s in total",
+                        lockKey, holder(), waited.toSeconds(), maxWait.toSeconds());
+            }
+        }
+
+        private String holder() {
+            return currentOwner(lockClient, lockKey).orElse("unknown");
         }
     }
 
